@@ -8,8 +8,15 @@ production runs on Azure and hosted Supabase. Reachable only inside the Tailscal
 | `dev` | every push to `dev` | kept between deploys |
 | `pr-<number>` | every push to a `project/*` branch with an open PR to `dev`; removed when the PR closes | fresh test data on every deploy |
 
-`.github/workflows/dev-environments.yml` does this with `deploy/environment.sh`. An environment is at
-`http://mealworkshop-<name>.<server Tailscale IP>.sslip.io`, and everything it runs shares that address:
+`.github/workflows/dev-environments.yml` does this with `deploy/environment.sh`.
+
+| | With a domain (step 7 below) | Without |
+|---|---|---|
+| dev | `http://dev.<domain>` | `http://mealworkshop-dev.<server Tailscale IP>.sslip.io` |
+| PR 146 | `http://146.<domain>` | `http://mealworkshop-pr-146.<server Tailscale IP>.sslip.io` |
+| Studio | `http://dev-studio.<domain>` | `http://mealworkshop-dev-studio.<server Tailscale IP>.sslip.io` |
+
+Everything an environment runs, except Studio, shares its address:
 
 | Path | What |
 |---|---|
@@ -19,7 +26,7 @@ production runs on Azure and hosted Supabase. Reachable only inside the Tailscal
 | `/auth/v1/`, `/rest/v1/`, `/storage/v1/` | Supabase |
 | `/functions/api/` | the Azure Functions |
 
-`dev` also has **Supabase Studio**, the database admin page, at `http://mealworkshop-dev-studio.<server Tailscale IP>.sslip.io`.
+`dev` also has **Supabase Studio**, the database admin page.
 The username is `supabase`; the password is `STUDIO_PASSWORD` in the app's Environment tab in Dokploy. PR environments
 leave it out to save memory. For one that needs it, set `COMPOSE_PROFILES=studio` in that tab and deploy it there; the
 next push to the PR turns it off again.
@@ -136,6 +143,22 @@ If it doesn't:
 | `Dokploy answered 000` | GitHub can't reach the server: check `HOME_SERVER_IP` and the `tag:ci` rule |
 | `ended as 'error'` | the build or a migration failed; read the log in Dokploy |
 | The deploy is green but the address doesn't open | Tailscale is off on your device, or your router blocks `sslip.io`: set another DNS server in Tailscale's DNS settings |
+
+### 7. Optional: short addresses on your own domain
+
+1. Where the domain's DNS is managed, add one record:
+
+   | Type | Name | Value |
+   |---|---|---|
+   | `A` | `*` | the server's Tailscale IP |
+
+   `*` covers every name that has no record of its own, so `www` and the bare domain stay free for production. On
+   Cloudflare, set it to **DNS only** (grey cloud).
+2. Check it: `nslookup dev.<domain>` answers with the Tailscale IP. It can take an hour or more to show up.
+3. In GitHub, on the **Variables** tab, add `HOME_SERVER_DOMAIN` with the domain, without `http://` or a dot in front.
+4. Deploy again. The old addresses stop working, and you have to log in again on the new ones.
+
+The record makes the server's Tailscale IP public. Only devices in your Tailscale network can connect to it.
 
 ## Good to know
 

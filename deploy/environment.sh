@@ -82,6 +82,15 @@ require_dokploy() {
   [[ $1 =~ ^(dev|pr-[0-9]+)$ ]] || die "the name must be dev or pr-<number>, not '$1'"
 }
 
+# dev.example.dk and 146.example.dk. sslip.io reads the first IP-like part of a name, so a bare number would break it
+# there and the names get a prefix instead: mealworkshop-pr-146.100.1.2.3.sslip.io.
+hostname_for() {
+  case $APP_BASE_DOMAIN in
+    *.sslip.io) echo "mealworkshop-$1.$APP_BASE_DOMAIN" ;;
+    *) echo "${1#pr-}.$APP_BASE_DOMAIN" ;;
+  esac
+}
+
 find_compose() {
   local environment
   environment=$(api GET environment.one "environmentId=$DOKPLOY_ENVIRONMENT_ID") || return 1
@@ -104,7 +113,7 @@ up() {
   fi
 
   current=$(api GET compose.one "composeId=$id" | jq -r '.env // ""')
-  api POST compose.update "$(variables "mealworkshop-$name.$APP_BASE_DOMAIN" "$current" "$profile" | jq -Rs \
+  api POST compose.update "$(variables "$(hostname_for "$name")" "$current" "$profile" | jq -Rs \
     --arg id "$id" --arg url "$REPO_URL" --arg branch "$branch" \
     '{composeId: $id, sourceType: "git", customGitUrl: $url, customGitBranch: $branch,
       composePath: "deploy/docker-compose.yml", autoDeploy: false, env: .}')" > /dev/null
@@ -126,7 +135,7 @@ up() {
     [ "$status" = "$last" ] || echo "Status: $status"
     last=$status
     case $status in
-      done) echo "Environment $name is ready"; return ;;
+      done) echo "Environment $name is ready at http://$(hostname_for "$name")"; return ;;
       error | cancelled) die "the deploy of $name ended as '$status'; see its log in Dokploy" ;;
     esac
   done

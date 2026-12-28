@@ -64,7 +64,7 @@ jobs:
       - name: Deploy
         if: github.event.action != 'closed'
         env:
-          APP_BASE_DOMAIN: ${{ secrets.HOME_SERVER_IP }}.sslip.io
+          APP_BASE_DOMAIN: ${{ vars.HOME_SERVER_DOMAIN || format('{0}.sslip.io', secrets.HOME_SERVER_IP) }}
           ANTHROPIC_API_KEY: ${{ secrets.DEV_ANTHROPIC_API_KEY }}
         run: deploy/environment.sh up "$NAME" "$BRANCH" ${FRESH:+"$FRESH"}
 
@@ -72,13 +72,14 @@ jobs:
         if: github.event.action == 'closed'
         run: deploy/environment.sh down "$NAME"
 
-      # The repo is public, so the comment names the environment but not the server's address.
+      # The repo is public, so without a domain the comment names the environment but not the server's IP.
       - name: Comment on the PR
         if: github.event_name == 'pull_request' && github.event.action != 'closed'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          WHERE: ${{ vars.HOME_SERVER_DOMAIN && format('http://{0}.{1}', github.event.pull_request.number, vars.HOME_SERVER_DOMAIN) || format('**mealworkshop-pr-{0}**', github.event.pull_request.number) }}
         run: >-
           gh pr comment "$PR" --edit-last --create-if-none
-          --body "Test environment **mealworkshop-$NAME** is ready with fresh test data (${SHA:0:7}). It is removed when this PR closes."
+          --body "Test environment is ready with fresh test data (${SHA:0:7}): $WHERE (needs Tailscale). It is removed when this PR closes."
