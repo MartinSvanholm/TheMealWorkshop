@@ -1,5 +1,5 @@
 # Every image that deploy/docker-compose.yml builds, one stage each. The build context is the repo root.
-# Production doesn't use this: it runs on Azure and hosted Supabase (.github/workflows/deploy.yml).
+# The live site still runs on Azure and hosted Supabase (.github/workflows/deploy.yml) until it moves here.
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
@@ -8,7 +8,7 @@ COPY . .
 FROM build AS build-web
 RUN dotnet publish TheMealWorkshop/TheMealWorkshop.Web/TheMealWorkshop.Web.csproj -c Release -o /app
 # The settings come from environment variables at startup (write-settings.sh). Remove the ones in git, with their
-# precompressed copies, so this image can never reach the production database by accident.
+# precompressed copies, so this image can never reach the hosted production database.
 RUN rm -f /app/wwwroot/appsettings.*
 
 FROM build AS build-functions
@@ -37,4 +37,5 @@ RUN tar -xzf /tmp/cli.tar.gz -C /usr/local/bin && rm /tmp/cli.tar.gz
 WORKDIR /work
 COPY supabase supabase
 # --include-all: a branch merged late can bring a migration older than the newest one already applied.
-CMD ["sh", "-c", "supabase db push --db-url \"$DATABASE_URL\" --include-all --include-seed --yes"]
+# SEED_FLAG is --include-seed in test environments and empty in prod.
+CMD ["sh", "-c", "supabase db push --db-url \"$DATABASE_URL\" --include-all $SEED_FLAG --yes"]

@@ -139,11 +139,12 @@ for which change; the verify skill explains how to read failures.
   one ship PR. Bug PRs target **`dev`**. A push to `main` deploys to production.
 - `.github/workflows/deploy.yml` runs on every push to `main`. It runs `supabase db push` against production, then
   deploys the web app to Static Web Apps and the Function app, each only if its code changed.
-- `deploy/` runs the whole app, Supabase included, on a home server for testing. `.github/workflows/dev-environments.yml`
+- `deploy/` runs the whole app, Supabase included, on a home server. `.github/workflows/prod-environment.yml` deploys `main`
+  to its `prod` environment, which the live site is moving to; it does nothing until the variable `PROD_URL` is set. `.github/workflows/dev-environments.yml`
   updates its `dev` environment on every push to `dev`, and gives each PR to `dev` with the label `deploy` a temporary one
   with fresh test data. `/ship-project` adds the label to project PRs. Add it to another PR (`gh pr create --label deploy`)
-  only when the user should try the change in the running app or asks for a deploy. See `deploy/README.md`. It must never use production settings (`appsettings.Staging.json` points at
-  production too). A new service, setting or auth option in `supabase/config.toml` also goes in `deploy/docker-compose.yml`.
+  only when the user should try the change in the running app or asks for a deploy. See `deploy/README.md`. The test environments must never use production settings
+  (`appsettings.Staging.json` points at production too). A new service, setting or auth option in `supabase/config.toml` also goes in `deploy/docker-compose.yml`.
 - Never run `supabase db push` by hand, and never edit a migration that has reached `main` (DB-02). There is no
   hosted staging.
 

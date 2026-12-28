@@ -1,20 +1,21 @@
-# The whole app on one server: web app, Supabase and Functions. Dokploy runs one copy for `dev` and one for each
-# project PR. deploy/environment.sh writes the variables; see deploy/README.md.
+# The whole app on one server: web app, Supabase and Functions. Dokploy runs one copy for each
+# environment: prod, dev and PRs. deploy/environment.sh writes the variables; see deploy/README.md.
 
 services:
   web:
     build: { context: .., dockerfile: deploy/Dockerfile, target: web }
     restart: unless-stopped
     environment:
-      APP_URL: http://${APP_HOST:?}
+      APP_URL: ${APP_URL:?}
       ANON_KEY: ${ANON_KEY:?}
       FUNCTIONS_KEY: ${FUNCTIONS_KEY:?}
       STUDIO_PASSWORD: ${STUDIO_PASSWORD:?}
+      APP_ENVIRONMENT: ${APP_ENVIRONMENT:?}
     networks: [default, dokploy-network]
     labels:
       - traefik.enable=true
       - traefik.docker.network=dokploy-network
-      - traefik.http.routers.${APP_NAME:?}.rule=Host(`${APP_HOST}`) || Host(`${STUDIO_HOST:?}`) || Host(`${ALIAS_HOST:?}`) || Host(`studio.${ALIAS_HOST}`)
+      - traefik.http.routers.${APP_NAME:?}.rule=Host(`${APP_HOST:?}`) || Host(`${STUDIO_HOST:?}`) || Host(`${ALIAS_HOST:?}`) || Host(`${ALIAS_STUDIO_HOST:?}`)
       - traefik.http.routers.${APP_NAME}.entrypoints=web
       - traefik.http.services.${APP_NAME}.loadbalancer.server.port=80
     healthcheck:
@@ -52,20 +53,20 @@ services:
     environment:
       GOTRUE_API_HOST: 0.0.0.0
       GOTRUE_API_PORT: 9999
-      API_EXTERNAL_URL: http://${APP_HOST}/auth/v1
-      GOTRUE_SITE_URL: http://${APP_HOST}
-      GOTRUE_URI_ALLOW_LIST: http://${APP_HOST}/reset-password,http://${APP_HOST}/email-change
+      API_EXTERNAL_URL: ${APP_URL}/auth/v1
+      GOTRUE_SITE_URL: ${APP_URL}
+      GOTRUE_URI_ALLOW_LIST: ${APP_URL}/reset-password,${APP_URL}/email-change
       GOTRUE_DB_DRIVER: postgres
       GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD}@db:5432/postgres
       GOTRUE_JWT_SECRET: ${JWT_SECRET:?}
-      GOTRUE_JWT_ISSUER: http://${APP_HOST}/auth/v1
+      GOTRUE_JWT_ISSUER: ${APP_URL}/auth/v1
       GOTRUE_JWT_EXP: 3600
       GOTRUE_JWT_AUD: authenticated
       GOTRUE_JWT_ADMIN_ROLES: service_role
       GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
       GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
       GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
-      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: ${MAILER_AUTOCONFIRM:?}
       GOTRUE_MAILER_SECURE_EMAIL_CHANGE_ENABLED: "true"
       GOTRUE_MAILER_OTP_LENGTH: 6
       GOTRUE_MAILER_OTP_EXP: 3600
@@ -73,10 +74,14 @@ services:
       GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED: "true"
       GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL: 10
       GOTRUE_RATE_LIMIT_EMAIL_SENT: 100
-      GOTRUE_SMTP_HOST: mailpit
-      GOTRUE_SMTP_PORT: 1025
-      GOTRUE_SMTP_ADMIN_EMAIL: dev@themealworkshop.test
-      GOTRUE_SMTP_SENDER_NAME: The Meal Workshop (dev)
+      # The visitor's address, which only Cloudflare sends. Without it the login limits don't apply, as in dev.
+      GOTRUE_RATE_LIMIT_HEADER: CF-Connecting-IP
+      GOTRUE_SMTP_HOST: ${SMTP_HOST:?}
+      GOTRUE_SMTP_PORT: ${SMTP_PORT:?}
+      GOTRUE_SMTP_USER: ${SMTP_USER:-}
+      GOTRUE_SMTP_PASS: ${SMTP_PASSWORD:-}
+      GOTRUE_SMTP_ADMIN_EMAIL: ${SMTP_FROM:?}
+      GOTRUE_SMTP_SENDER_NAME: The Meal Workshop
       GOTRUE_SMTP_MAX_FREQUENCY: 1s
       GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
       GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
@@ -101,7 +106,7 @@ services:
       SERVICE_KEY: ${SERVICE_ROLE_KEY:?}
       AUTH_JWT_SECRET: ${JWT_SECRET}
       DATABASE_URL: postgres://supabase_storage_admin:${POSTGRES_PASSWORD}@db:5432/postgres
-      STORAGE_PUBLIC_URL: http://${APP_HOST}
+      STORAGE_PUBLIC_URL: ${APP_URL}
       STORAGE_BACKEND: file
       FILE_STORAGE_BACKEND_PATH: /var/lib/storage
       FILE_SIZE_LIMIT: 52428800
@@ -126,6 +131,7 @@ services:
       storage: { condition: service_healthy }
     environment:
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/postgres?sslmode=disable
+      SEED_FLAG: ${SEED_FLAG:-}
 
   # Waits for the migrations, so a broken one fails the deploy.
   rest:
@@ -166,7 +172,7 @@ services:
     command: azurite --silent --skipApiVersionCheck --location /data --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0
 
   # The database admin page, at STUDIO_HOST through the web container. Only environments with COMPOSE_PROFILES=studio
-  # run it (dev does, PR environments don't, to save memory). Versions match Supabase's own self-hosting setup.
+  # run it (prod and dev do, PR environments don't, to save memory). Versions match Supabase's own self-hosting setup.
   studio:
     image: supabase/studio:2026.12.21-sha-0ceff90
     profiles: [studio]
@@ -189,7 +195,7 @@ services:
       DEFAULT_ORGANIZATION_NAME: The Meal Workshop
       DEFAULT_PROJECT_NAME: ${APP_NAME}
       SUPABASE_URL: http://web
-      SUPABASE_PUBLIC_URL: http://${APP_HOST}
+      SUPABASE_PUBLIC_URL: ${APP_URL}
       SUPABASE_ANON_KEY: ${ANON_KEY}
       SUPABASE_SERVICE_KEY: ${SERVICE_ROLE_KEY}
       AUTH_JWT_SECRET: ${JWT_SECRET}
@@ -219,8 +225,10 @@ services:
       timeout: 5s
       retries: 20
 
+  # Test environments only (profile `mail`).
   mailpit:
     image: axllent/mailpit:v1.35.1
+    profiles: [mail]
     restart: unless-stopped
     environment:
       MP_WEBROOT: /mail/
