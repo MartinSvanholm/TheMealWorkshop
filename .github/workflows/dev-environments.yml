@@ -83,7 +83,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
-          WHERE: ${{ vars.HOME_SERVER_DOMAIN && format('http://{0}.{1}', github.event.pull_request.number, vars.HOME_SERVER_DOMAIN) || format('**mealworkshop-pr-{0}-app**', github.event.pull_request.number) }}
-        run: >-
-          gh pr comment "$PR" --edit-last --create-if-none
-          --body "Test environment is ready with fresh test data (${SHA:0:7}): $WHERE (needs Tailscale). It is removed when this PR closes."
+          DOMAIN: ${{ vars.HOME_SERVER_DOMAIN }}
+        run: |
+          if [ -n "$DOMAIN" ]; then
+            url="http://$PR.$DOMAIN"
+            links="| | |
+          |---|---|
+          | App | $url |
+          | Mailbox (every email it sends) | $url/mail/ |
+          | Supabase API | $url/rest/v1/ |
+          | Functions | $url/functions/api/ |"
+          else
+            links="It is called **mealworkshop-pr-$PR-app** on the home server."
+          fi
+          gh pr comment "$PR" --edit-last --create-if-none --body "### Test environment is ready (${SHA:0:7})
+
+          $links
+
+          Log in as \`test@test.com\` / \`tester\`. Needs Tailscale. Every push resets the data, and the environment is
+          removed when this PR closes or loses the \`deploy\` label."
