@@ -2,16 +2,16 @@ name: Dev environments
 
 # Deploys the whole app to the home server (deploy/README.md):
 #   - every push to dev updates the `dev` environment and keeps its data
-#   - a project PR to dev gets its own `pr-<number>` environment, rebuilt with fresh test data on every push and
-#     removed when the PR closes
-# Only branches of this repo named project/* qualify: a preview runs the PR's code on the server, and anyone can open
-# a PR from a fork. Does nothing until the repository variable HOME_SERVER_ENABLED is `true`.
+#   - a PR to dev gets its own `pr-<number>` environment if its branch is named project/* or it has the label `deploy`.
+#     It is rebuilt with fresh test data on every push, and removed when the PR closes or loses the label
+# Only branches of this repo qualify: a preview runs the PR's code on the server, and anyone can open a PR from a fork.
+# Does nothing until the repository variable HOME_SERVER_ENABLED is `true`.
 on:
   push:
     branches: [dev]
   pull_request:
     branches: [dev]
-    types: [opened, synchronize, reopened, closed]
+    types: [opened, synchronize, reopened, closed, labeled, unlabeled]
   workflow_dispatch:
     inputs:
       fresh:
@@ -22,12 +22,8 @@ on:
 permissions:
   contents: read
 
-# One deploy at a time per environment.
-concurrency:
-  group: dev-environment-${{ github.event.pull_request.number || 'dev' }}
-  cancel-in-progress: false
-
 jobs:
+  # A PR created with the label sends both `opened` and `labeled`; only `labeled` deploys it, so it happens once.
   environment:
     name: Update environment
     if: >-
@@ -35,8 +31,17 @@ jobs:
         github.event_name == 'push' ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev') ||
         (github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          startsWith(github.head_ref, 'project/')))
+          github.event.pull_request.head.repo.full_name == github.repository && (
+            (startsWith(github.head_ref, 'project/') && !contains(github.event.action, 'labeled')) ||
+            (!startsWith(github.head_ref, 'project/') && (
+              (github.event.label.name == 'deploy' &&
+                (github.event.action == 'unlabeled' || github.event.pull_request.state == 'open')) ||
+              (contains(github.event.pull_request.labels.*.name, 'deploy') &&
+                contains(fromJSON('["synchronize", "reopened", "closed"]'), github.event.action)))))))
+    # One deploy at a time per environment. On the job, not the workflow, so a skipped run can't push out a waiting one.
+    concurrency:
+      group: dev-environment-${{ github.event.pull_request.number || 'dev' }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -45,6 +50,7 @@ jobs:
     env:
       NAME: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'dev' }}
       BRANCH: ${{ github.head_ref || 'dev' }}
+      REMOVE: ${{ contains(fromJSON('["closed", "unlabeled"]'), github.event.action) }}
       FRESH: ${{ (github.event_name == 'pull_request' || inputs.fresh) && '--fresh' || '' }}
       DOKPLOY_URL: http://${{ secrets.HOME_SERVER_IP }}:3000
       DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
@@ -62,19 +68,19 @@ jobs:
           ping: ${{ secrets.HOME_SERVER_IP }}
 
       - name: Deploy
-        if: github.event.action != 'closed'
+        if: env.REMOVE == 'false'
         env:
           APP_BASE_DOMAIN: ${{ vars.HOME_SERVER_DOMAIN || format('{0}.sslip.io', secrets.HOME_SERVER_IP) }}
           ANTHROPIC_API_KEY: ${{ secrets.DEV_ANTHROPIC_API_KEY }}
         run: deploy/environment.sh up "$NAME" "$BRANCH" ${FRESH:+"$FRESH"}
 
       - name: Remove
-        if: github.event.action == 'closed'
+        if: env.REMOVE == 'true'
         run: deploy/environment.sh down "$NAME"
 
       # The repo is public, so without a domain the comment names the environment but not the server's IP.
       - name: Comment on the PR
-        if: github.event_name == 'pull_request' && github.event.action != 'closed'
+        if: github.event_name == 'pull_request' && env.REMOVE == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}

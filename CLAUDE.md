@@ -141,7 +141,8 @@ for which change; the verify skill explains how to read failures.
   deploys the web app to Static Web Apps and the Function app, each only if its code changed.
 - `deploy/` runs the whole app, Supabase included, on a home server for testing. `.github/workflows/dev-environments.yml`
   updates its `dev` environment on every push to `dev`, and gives each open `project/*` PR to `dev` a temporary one with
-  fresh test data. See `deploy/README.md`. It must never use production settings (`appsettings.Staging.json` points at
+  fresh test data. Any other PR to `dev` gets one with the label `deploy`: add it when the user should try the change in
+  the running app or asks for a deploy (`gh pr create --label deploy`), not by default. See `deploy/README.md`. It must never use production settings (`appsettings.Staging.json` points at
   production too). A new service, setting or auth option in `supabase/config.toml` also goes in `deploy/docker-compose.yml`.
 - Never run `supabase db push` by hand, and never edit a migration that has reached `main` (DB-02). There is no
   hosted staging.
