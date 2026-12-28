@@ -73,7 +73,7 @@ ANON_KEY=$(jwt anon "$jwt_secret")
 SERVICE_ROLE_KEY=$(jwt service_role "$jwt_secret")
 FUNCTIONS_KEY=$(keep FUNCTIONS_KEY)
 FUNCTIONS_MASTER_KEY=$(keep FUNCTIONS_MASTER_KEY)
-STUDIO_PASSWORD=$(keep STUDIO_PASSWORD)
+STUDIO_PASSWORD=${STUDIO_PASSWORD:-$(keep STUDIO_PASSWORD)}
 PG_META_CRYPTO_KEY=$(keep PG_META_CRYPTO_KEY)
 ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
 EOF
@@ -100,6 +100,8 @@ find_compose() {
 }
 
 up() {
+  # Test data behind Tailscale, so Studio opens without a password.
+  local STUDIO_PASSWORD=off
   local name=$1 branch=$2 fresh=false profile='' id current created title before deadline status last=''
   [ "${3:-}" = --fresh ] && fresh=true
   [ "$name" = dev ] && profile=studio

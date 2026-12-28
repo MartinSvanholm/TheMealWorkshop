@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks that a running environment works end to end: smoke-test.sh <url> <functions key>
-# Uses the seeded test user. APP_HOST, if set, is sent as the host name. With STUDIO_PASSWORD it checks Studio too.
+# Uses the seeded test user. APP_HOST, if set, is sent as the host name. With STUDIO_PASSWORD it checks
+# Studio too; `off` means it must open without one.
 set -euo pipefail
 
 url=${1:?} functions_key=${2:?}
@@ -57,8 +58,11 @@ if [ -n "${STUDIO_PASSWORD:-}" ]; then
   studio() { curl --silent --show-error --max-time 30 --header "Host: studio.$host" "$@"; }
   check "/studio leads to Studio" "http://studio.$host/" \
     "$(request --output /dev/null --write-out '%{redirect_url}' "$url/studio")"
-  check "Studio asks for a password" 401 "$(studio --output /dev/null --write-out '%{http_code}' "$url/")"
-  login=(--user "supabase:$STUDIO_PASSWORD")
+  login=()
+  if [ "$STUDIO_PASSWORD" != off ]; then
+    check "Studio asks for a password" 401 "$(studio --output /dev/null --write-out '%{http_code}' "$url/")"
+    login=(--user "supabase:$STUDIO_PASSWORD")
+  fi
   for _ in $(seq 20); do
     studio --fail --output /dev/null "${login[@]}" "$url/api/platform/profile" 2> /dev/null && break
     sleep 3
