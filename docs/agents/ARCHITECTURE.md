@@ -176,8 +176,8 @@ meals and the `meal_imports` fail-only update. Handlers rely on RLS for ownershi
 
 - Each schema change is a new file `supabase/migrations/<YYYYMMDDHHMMSS>_<snake_case_description>.sql`.
 - Never edit a migration that has reached `main`; production has already applied it.
-- Never run `supabase db push` by hand. `.github/workflows/deploy.yml` pushes migrations to production on every push
-  to `main`.
+- Never run `supabase db push` by hand. Every push to `main` applies the migrations to production
+  (`.github/workflows/prod-environment.yml`) and to the old hosted database (`.github/workflows/deploy.yml`).
 - Data for local development and tests goes in `supabase/seed.sql`. System rows the app needs in production go in a
   migration.
 - Apply a migration locally with `supabase db reset`, which wipes local data and re-runs the seed.
@@ -215,8 +215,8 @@ and `SsrfGuardedHttpClientFactory` (`TheMealWorkshop/src/TheMealWorkshop.Functio
 for it, never turn on `AllowAutoRedirect`, and never skip `IpAddressGuard`. Tests that need loopback use
 `LoopbackAllowingIpAddressGuard`.
 
-- **Why:** the Function runs inside Azure with the service-role key. An unguarded fetch can reach cloud metadata or
-  internal services, including through a redirect.
+- **Why:** the Function runs on the home server, next to the database, with the service-role key. An unguarded fetch can
+  reach internal services and the home network, or cloud metadata in Azure, including through a redirect.
 - **Violation:** `new HttpClient().GetStringAsync(row.SourceUrl)`. `new HttpClientHandler { AllowAutoRedirect = true }`.
 - **Check:** `HttpClient` or `HttpClientHandler` created in Functions code outside `Shared/Ssrf/` or `Shared/Fetching/`.
 
@@ -226,8 +226,8 @@ for it, never turn on `AllowAutoRedirect`, and never skip `IpAddressGuard`. Test
 
 The client projects (Shared, TheMealWorkshop.Web and the MAUI head) use only the public anon or publishable key. The
 service-role or secret key is used only in Functions, through `ServiceRoleSupabaseClientFactory`, and in test
-fixtures. Committed appsettings hold no secrets: the Function key in `appsettings.Production.json` stays empty and is
-injected by `deploy.yml`, and `local.settings.json` is gitignored.
+fixtures. Committed appsettings hold no secrets: the Function key in `appsettings.Production.json` stays empty
+(`deploy/write-settings.sh` writes the real one on the server, and `deploy.yml` injects it for Azure), and `local.settings.json` is gitignored.
 
 - **Why:** everything in the WASM app is downloadable by anyone. A service-role key there would bypass all RLS.
 - **Violation:** a `ServiceRoleKey` setting in `TheMealWorkshop/TheMealWorkshop.Web/wwwroot/appsettings.Production.json`. An `sb_secret_…`

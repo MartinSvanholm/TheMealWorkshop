@@ -1,5 +1,5 @@
 # Every image that deploy/docker-compose.yml builds, one stage each. The build context is the repo root.
-# The live site still runs on Azure and hosted Supabase (.github/workflows/deploy.yml) until it moves here.
+# The old Azure setup, kept as a fallback, doesn't use this (.github/workflows/deploy.yml).
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src

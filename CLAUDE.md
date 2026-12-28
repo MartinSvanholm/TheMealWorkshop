@@ -6,8 +6,9 @@ ingredients into a grocery list, and import meals from recipe URLs. It runs on t
 MAUI app (mobile and desktop) that share one UI project.
 
 Users see the name **The Meal Workshop** in English and **Måltidsværk** in Danish (`App_Name` in
-`SharedResource.resx`); the planned domains are themealworkshop.com and måltidsværk.dk (not bought yet; the web app runs on its Azure Static Web Apps address). Code, projects and namespaces use
-`TheMealWorkshop`. The app was called MealWiz before, and the Azure Function app `MealWizFunctions` still has the old name. Theme and language choices saved under the old `mealwiz.*` keys move to
+`SharedResource.resx`). The live site is https://www.maaltidsvaerk.dk; `maaltidsvaerk.dk` and `måltidsværk.dk` redirect to
+it. Code, projects and namespaces use `TheMealWorkshop`. The app was called MealWiz before, and the fallback Azure Function
+app `MealWizFunctions` still has the old name. Theme and language choices saved under the old `mealwiz.*` keys move to
 `themealworkshop.*` once at startup.
 
 ## Read before you work
@@ -70,7 +71,8 @@ Rules for every session:
   picks one at startup (ARCHITECTURE.md, UI-03 and "Localization").
 - **Auth:** Supabase Auth with a custom `AuthenticationStateProvider`.
 - **Server:** one Azure Functions app (`ScrapeRecipe`, `AnalyzeMealPicture` and the daily `CleanUpMealPictures` for meal import, `DeleteAccount`; isolated worker, net10.0).
-- **Hosting:** Azure Static Web Apps and Azure Functions, deployed by GitHub Actions. Dev environments run on a home server.
+- **Hosting:** the user's home server, Supabase included, with Dokploy and deployed by GitHub Actions: production, `dev` and
+  PR environments (`deploy/README.md`). The old setup, Azure and hosted Supabase, is kept for now as a fallback.
 
 ## Projects
 | Path | Role |
@@ -96,7 +98,7 @@ dotnet build TheMealWorkshop/TheMealWorkshop.Web/TheMealWorkshop.Web.csproj
 dotnet run --project TheMealWorkshop/TheMealWorkshop.Web/TheMealWorkshop.Web.csproj --launch-profile http
 ```
 In the Claude desktop app, `.claude/launch.json` has this as the `web` preview. Log in as the seeded
-`test@test.com` / `tester`. That user exists **only in the local stack and the home server's dev environments** (`supabase/seed.sql`); never try it against
+`test@test.com` / `tester`. That user exists **only in the local stack and the home server's `dev` and PR environments** (`supabase/seed.sql`); never try it against
 Staging or Production.
 
 ## Verifying changes
@@ -137,14 +139,16 @@ for which change; the verify skill explains how to read failures.
 ## Branches and deployment
 - A feature's issue branches merge into its project branch, `project/<slug>`, and that branch reaches **`dev`** through
   one ship PR. Bug PRs target **`dev`**. A push to `main` deploys to production.
-- `.github/workflows/deploy.yml` runs on every push to `main`. It runs `supabase db push` against production, then
-  deploys the web app to Static Web Apps and the Function app, each only if its code changed.
-- `deploy/` runs the whole app, Supabase included, on a home server. `.github/workflows/prod-environment.yml` deploys `main`
-  to its `prod` environment, which the live site is moving to; it does nothing until the variable `PROD_URL` is set. `.github/workflows/dev-environments.yml`
-  updates its `dev` environment on every push to `dev`, and gives each PR to `dev` with the label `deploy` a temporary one
+- `deploy/` runs the whole app, Supabase included, on the home server; see `deploy/README.md`.
+  `.github/workflows/prod-environment.yml` deploys every push to `main` to `prod`, **the live site with real users**, and
+  applies its migrations.
+- `.github/workflows/deploy.yml` also runs on every push to `main`. It keeps the **old** setup up to date as a fallback:
+  `supabase db push` to hosted Supabase, then Static Web Apps and the Azure Function app, each only if its code changed.
+  That database is a copy from 28 December 2026 and gets no new user data.
+- `.github/workflows/dev-environments.yml` updates the `dev` environment on every push to `dev`, and gives each PR to `dev` with the label `deploy` a temporary one
   with fresh test data. `/ship-project` adds the label to project PRs. Add it to another PR (`gh pr create --label deploy`)
-  only when the user should try the change in the running app or asks for a deploy. See `deploy/README.md`. The test environments must never use production settings
-  (`appsettings.Staging.json` points at production too). A new service, setting or auth option in `supabase/config.toml` also goes in `deploy/docker-compose.yml`.
+  only when the user should try the change in the running app or asks for a deploy. The test environments must never use production
+  settings or data. A new service, setting or auth option in `supabase/config.toml` also goes in `deploy/docker-compose.yml`.
 - Never run `supabase db push` by hand, and never edit a migration that has reached `main` (DB-02). There is no
   hosted staging.
 
@@ -158,7 +162,8 @@ for which change; the verify skill explains how to read failures.
 - **Web:** `TheMealWorkshop/TheMealWorkshop.Web/wwwroot/appsettings.{Development,Staging,Production}.json`, with a `Supabase` section
   (`url`, anon `key`) and a `MealImportFunction` section (`url`, `key`).
   - Development points at local Supabase on `127.0.0.1:54321`.
-  - Production's Function key stays empty in git; `deploy.yml` injects it.
+  - On the home server, `deploy/write-settings.sh` writes the file when the container starts, so the ones in git aren't used.
+  - Production and Staging in git point at the old hosted Supabase. Production's Function key stays empty; `deploy.yml` injects it.
 - **MAUI:** always loads the embedded `TheMealWorkshop/TheMealWorkshop/TheMealWorkshop/Resources/appsettings.Development.json`.
   Its `WebApp:url` (the web app, `http://localhost:5053/` in Development) is where email links open; the web head leaves it out and links to itself.
 - **Functions:** a gitignored `local.settings.json`, copied from
