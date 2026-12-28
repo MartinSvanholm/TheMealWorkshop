@@ -6,13 +6,13 @@ production runs on Azure and hosted Supabase. Reachable only inside the Tailscal
 | Environment | Created and updated by | Data |
 |---|---|---|
 | `dev` | every push to `dev` | kept between deploys |
-| `pr-<number>` | every push to a PR to `dev` that qualifies (see below); removed when the PR closes | fresh test data on every deploy |
+| `pr-<number>` | every push to a PR to `dev` that has the label `deploy`; removed when the PR closes or loses the label | fresh test data on every deploy |
 
 `.github/workflows/dev-environments.yml` does this with `deploy/environment.sh`.
 
-A PR qualifies if its branch is named `project/*`, or if it has the label **`deploy`**. Add the label to any other PR you
-want to try out, also after it is opened: `gh pr create --label deploy`, or `gh pr edit <number> --add-label deploy`.
-Removing the label removes the environment and its data. PRs from forks never qualify.
+Only the label **`deploy`** decides, whatever the branch is called. Add it when you create the PR
+(`gh pr create --label deploy`) or later (`gh pr edit <number> --add-label deploy`). `/ship-project` adds it to every
+project PR. Removing the label removes the environment and its data. PRs from forks never deploy.
 
 | | With a domain (step 7 below) | Without |
 |---|---|---|
@@ -140,7 +140,7 @@ If it doesn't:
 
 | What you see | Likely cause |
 |---|---|
-| The run is skipped | `HOME_SERVER_ENABLED` isn't `true`, or it is on the Secrets tab. For a PR: its branch isn't called `project/...` and it lacks the `deploy` label |
+| The run is skipped | `HOME_SERVER_ENABLED` isn't `true`, or it is on the Secrets tab. For a PR: it lacks the `deploy` label |
 | The Tailscale step fails | the client id or secret is wrong, the OAuth client lacks `tag:ci`, or the server lacks `tag:server` |
 | `Dokploy answered 401` | the API key is wrong or has expired |
 | `Dokploy answered 404 to environment.one` | `DOKPLOY_ENVIRONMENT_ID` is wrong; often it's the project's id |

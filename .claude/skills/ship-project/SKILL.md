@@ -111,8 +111,9 @@ A project with no UI change has no screenshots; say so in the PR.
 ## 6. Open the PR to dev
 
 Push the project branch, then open the PR: `gh pr create --base dev --head project/<slug>
---title "<Project name>" --body-file <file>` (cloud: `create_pull_request`, then `subscribe_pr_activity`). Write the
-body from [references/ship-pr-template.md](references/ship-pr-template.md): what shipped, the architecture, the
+--title "<Project name>" --body-file <file> --label deploy` (cloud: `create_pull_request`, then add the label `deploy` with
+the GitHub MCP's issue tools, then `subscribe_pr_activity`). The label gives the PR its own test environment on the
+user's home server; a workflow comments on the PR when it's ready (`deploy/README.md`). Write the body from [references/ship-pr-template.md](references/ship-pr-template.md): what shipped, the architecture, the
 critical changes, the screenshots, the verify verdict and the review.
 
 Write it for a reader who hasn't followed the project. Explain the design in prose, the way you'd walk a colleague

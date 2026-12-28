@@ -2,8 +2,8 @@ name: Dev environments
 
 # Deploys the whole app to the home server (deploy/README.md):
 #   - every push to dev updates the `dev` environment and keeps its data
-#   - a PR to dev gets its own `pr-<number>` environment if its branch is named project/* or it has the label `deploy`.
-#     It is rebuilt with fresh test data on every push, and removed when the PR closes or loses the label
+#   - a PR to dev with the label `deploy` gets its own `pr-<number>` environment. It is rebuilt with fresh test data on
+#     every push, and removed when the PR closes or loses the label
 # Only branches of this repo qualify: a preview runs the PR's code on the server, and anyone can open a PR from a fork.
 # Does nothing until the repository variable HOME_SERVER_ENABLED is `true`.
 on:
@@ -32,12 +32,10 @@ jobs:
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev') ||
         (github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository && (
-            (startsWith(github.head_ref, 'project/') && !contains(github.event.action, 'labeled')) ||
-            (!startsWith(github.head_ref, 'project/') && (
-              (github.event.label.name == 'deploy' &&
-                (github.event.action == 'unlabeled' || github.event.pull_request.state == 'open')) ||
-              (contains(github.event.pull_request.labels.*.name, 'deploy') &&
-                contains(fromJSON('["synchronize", "reopened", "closed"]'), github.event.action)))))))
+            (github.event.label.name == 'deploy' &&
+              (github.event.action == 'unlabeled' || github.event.pull_request.state == 'open')) ||
+            (contains(github.event.pull_request.labels.*.name, 'deploy') &&
+              contains(fromJSON('["synchronize", "reopened", "closed"]'), github.event.action)))))
     # One deploy at a time per environment. On the job, not the workflow, so a skipped run can't push out a waiting one.
     concurrency:
       group: dev-environment-${{ github.event.pull_request.number || 'dev' }}
