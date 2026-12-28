@@ -89,7 +89,7 @@ find_compose() {
 }
 
 up() {
-  local name=$1 branch=$2 fresh=false profile='' id current created title deadline status
+  local name=$1 branch=$2 fresh=false profile='' id current created title before deadline status last=''
   [ "${3:-}" = --fresh ] && fresh=true
   [ "$name" = dev ] && profile=studio
   require_dokploy "$name"
@@ -109,7 +109,9 @@ up() {
     '{composeId: $id, sourceType: "git", customGitUrl: $url, customGitBranch: $branch,
       composePath: "deploy/docker-compose.yml", autoDeploy: false, env: .}')" > /dev/null
 
-  title="$branch ${GITHUB_SHA:-manual} $(date +%s)"
+  # Dokploy renames a deployment to its commit message when it finishes, so recognise ours by its id being new.
+  before=$(api GET deployment.allByCompose "composeId=$id" | jq -c '[.[].deploymentId]')
+  title="$branch ${GITHUB_SHA:-manual}"
   api POST compose.deploy "$(jq -n --arg id "$id" --arg title "$title" --argjson fresh "$fresh" \
     '{composeId: $id, title: $title, freshVolumes: $fresh}')" > /dev/null
   echo "Deploying $branch to $name. The full log is in Dokploy."
@@ -119,7 +121,10 @@ up() {
     sleep "${POLL_SECONDS:-10}"
     # One failed poll isn't a failed deploy.
     status=$(api GET deployment.allByCompose "composeId=$id" \
-      | jq -r --arg title "$title" '[.[] | select(.title == $title)][0].status // "queued"') || continue
+      | jq -r --argjson before "$before" \
+        '[.[] | select(.deploymentId as $d | $before | index($d) | not)][0].status // "queued"') || continue
+    [ "$status" = "$last" ] || echo "Status: $status"
+    last=$status
     case $status in
       done) echo "Environment $name is ready"; return ;;
       error | cancelled) die "the deploy of $name ended as '$status'; see its log in Dokploy" ;;
