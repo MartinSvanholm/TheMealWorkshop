@@ -52,6 +52,7 @@ jwt() {
 
 # Prints the variables docker-compose.yml needs. Values already in $2 (the current variables) are kept, because the
 # database remembers the password it was created with. $3 is the compose profile to run: studio or nothing.
+# ALIAS_HOST is the same name under måltidsværk.dk, which nginx.conf redirects. On another domain it equals APP_HOST.
 variables() {
   local host=$1 current=${2:-} profile=${3:-}
   keep() {
@@ -63,7 +64,8 @@ variables() {
   jwt_secret=$(keep JWT_SECRET)
   cat <<EOF
 APP_HOST=$host
-STUDIO_HOST=${host%%.*}-studio.${host#*.}
+ALIAS_HOST=${host/%maaltidsvaerk.dk/xn--mltidsvrk-52ar.dk}
+STUDIO_HOST=studio.$host
 COMPOSE_PROFILES=$profile
 POSTGRES_PASSWORD=$(keep POSTGRES_PASSWORD)
 JWT_SECRET=$jwt_secret
@@ -82,6 +84,15 @@ require_dokploy() {
   [[ $1 =~ ^(dev|pr-[0-9]+)$ ]] || die "the name must be dev or pr-<number>, not '$1'"
 }
 
+# With the domain dev.example.dk: dev.example.dk itself and 146.dev.example.dk. sslip.io takes the first four numbers in
+# a name as the IP, so there a PR number may not be right before the IP: mealworkshop-pr-146-app.100.1.2.3.sslip.io.
+hostname_for() {
+  case $APP_BASE_DOMAIN in
+    *.sslip.io) echo "mealworkshop-$1$([ "$1" = dev ] || echo -app).$APP_BASE_DOMAIN" ;;
+    *) [ "$1" = dev ] && echo "$APP_BASE_DOMAIN" || echo "${1#pr-}.$APP_BASE_DOMAIN" ;;
+  esac
+}
+
 find_compose() {
   local environment
   environment=$(api GET environment.one "environmentId=$DOKPLOY_ENVIRONMENT_ID") || return 1
@@ -89,7 +100,7 @@ find_compose() {
 }
 
 up() {
-  local name=$1 branch=$2 fresh=false profile='' id current created title deadline status
+  local name=$1 branch=$2 fresh=false profile='' id current created title before deadline status last=''
   [ "${3:-}" = --fresh ] && fresh=true
   [ "$name" = dev ] && profile=studio
   require_dokploy "$name"
@@ -104,12 +115,14 @@ up() {
   fi
 
   current=$(api GET compose.one "composeId=$id" | jq -r '.env // ""')
-  api POST compose.update "$(variables "mealworkshop-$name.$APP_BASE_DOMAIN" "$current" "$profile" | jq -Rs \
+  api POST compose.update "$(variables "$(hostname_for "$name")" "$current" "$profile" | jq -Rs \
     --arg id "$id" --arg url "$REPO_URL" --arg branch "$branch" \
     '{composeId: $id, sourceType: "git", customGitUrl: $url, customGitBranch: $branch,
       composePath: "deploy/docker-compose.yml", autoDeploy: false, env: .}')" > /dev/null
 
-  title="$branch ${GITHUB_SHA:-manual} $(date +%s)"
+  # Dokploy renames a deployment to its commit message when it finishes, so recognise ours by its id being new.
+  before=$(api GET deployment.allByCompose "composeId=$id" | jq -c '[.[].deploymentId]')
+  title="$branch ${GITHUB_SHA:-manual}"
   api POST compose.deploy "$(jq -n --arg id "$id" --arg title "$title" --argjson fresh "$fresh" \
     '{composeId: $id, title: $title, freshVolumes: $fresh}')" > /dev/null
   echo "Deploying $branch to $name. The full log is in Dokploy."
@@ -119,9 +132,12 @@ up() {
     sleep "${POLL_SECONDS:-10}"
     # One failed poll isn't a failed deploy.
     status=$(api GET deployment.allByCompose "composeId=$id" \
-      | jq -r --arg title "$title" '[.[] | select(.title == $title)][0].status // "queued"') || continue
+      | jq -r --argjson before "$before" \
+        '[.[] | select(.deploymentId as $d | $before | index($d) | not)][0].status // "queued"') || continue
+    [ "$status" = "$last" ] || echo "Status: $status"
+    last=$status
     case $status in
-      done) echo "Environment $name is ready"; return ;;
+      done) echo "Environment $name is ready at http://$(hostname_for "$name")"; return ;;
       error | cancelled) die "the deploy of $name ended as '$status'; see its log in Dokploy" ;;
     esac
   done

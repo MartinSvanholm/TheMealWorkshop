@@ -25,6 +25,11 @@ check "a page inside the app loads" 200 "$(code "$url/reset-password")"
 check "the app runs as Development" Development \
   "$(request --head "$url/" | tr -d '\r' | sed -n 's/^blazor-environment: //Ip')"
 check "a missing framework file is a 404" 404 "$(code "$url/_framework/nope.js")"
+for name in 146.dev studio.dev; do
+  check "$name.måltidsværk.dk leads to maaltidsvaerk.dk" "http://$name.maaltidsvaerk.dk/mail/?a=1" \
+    "$(curl --silent --max-time 30 --header "Host: $name.xn--mltidsvrk-52ar.dk" --output /dev/null \
+      --write-out '%{redirect_url}' "$url/mail/?a=1")"
+done
 key=$(request "$url/appsettings.Development.json" | jq -er .Supabase.key)
 
 session=$(request "$url/auth/v1/token?grant_type=password" --header "apikey: $key" \
@@ -49,8 +54,8 @@ check "the reset link returns to the app" yes "$(jq -r .HTML <<< "$mail" | grep 
 
 if [ -n "${STUDIO_PASSWORD:-}" ]; then
   host=${APP_HOST:-${url#*//}}
-  studio() { curl --silent --show-error --max-time 30 --header "Host: ${host%%.*}-studio.${host#*.}" "$@"; }
-  check "/studio leads to Studio" "http://${host%%.*}-studio.${host#*.}/" \
+  studio() { curl --silent --show-error --max-time 30 --header "Host: studio.$host" "$@"; }
+  check "/studio leads to Studio" "http://studio.$host/" \
     "$(request --output /dev/null --write-out '%{redirect_url}' "$url/studio")"
   check "Studio asks for a password" 401 "$(studio --output /dev/null --write-out '%{http_code}' "$url/")"
   login=(--user "supabase:$STUDIO_PASSWORD")

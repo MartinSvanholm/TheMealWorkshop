@@ -14,7 +14,7 @@ services:
     labels:
       - traefik.enable=true
       - traefik.docker.network=dokploy-network
-      - traefik.http.routers.${APP_NAME:?}.rule=Host(`${APP_HOST}`) || Host(`${STUDIO_HOST:?}`)
+      - traefik.http.routers.${APP_NAME:?}.rule=Host(`${APP_HOST}`) || Host(`${STUDIO_HOST:?}`) || Host(`${ALIAS_HOST:?}`) || Host(`studio.${ALIAS_HOST}`)
       - traefik.http.routers.${APP_NAME}.entrypoints=web
       - traefik.http.services.${APP_NAME}.loadbalancer.server.port=80
     healthcheck:
