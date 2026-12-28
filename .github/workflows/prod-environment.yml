@@ -1,0 +1,48 @@
+name: Prod environment
+
+# Deploys main to the `prod` environment on the home server (deploy/README.md, "Production"), and keeps its data.
+# Does nothing until the repository variable PROD_URL is set. Until the live site has moved, deploy.yml still updates it.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prod-environment
+  cancel-in-progress: false
+
+jobs:
+  environment:
+    name: Update prod
+    if: vars.PROD_URL != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+
+      # tag:ci can only reach Dokploy's port on the server.
+      - name: Join the Tailscale network
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          ping: ${{ secrets.HOME_SERVER_IP }}
+
+      - name: Deploy
+        env:
+          DOKPLOY_URL: http://${{ secrets.HOME_SERVER_IP }}:3000
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          DOKPLOY_ENVIRONMENT_ID: ${{ vars.DOKPLOY_PROD_ENVIRONMENT_ID }}
+          PROD_URL: ${{ vars.PROD_URL }}
+          PROD_STUDIO_HOST: ${{ vars.PROD_STUDIO_HOST }}
+          SMTP_HOST: ${{ vars.PROD_SMTP_HOST }}
+          SMTP_PORT: ${{ vars.PROD_SMTP_PORT }}
+          SMTP_USER: ${{ vars.PROD_SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.PROD_SMTP_PASSWORD }}
+          SMTP_FROM: ${{ vars.PROD_SMTP_FROM }}
+          ANTHROPIC_API_KEY: ${{ secrets.PROD_ANTHROPIC_API_KEY }}
+        run: deploy/environment.sh up prod main

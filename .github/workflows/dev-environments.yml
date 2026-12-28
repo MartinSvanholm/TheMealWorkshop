@@ -1,0 +1,104 @@
+name: Dev environments
+
+# Deploys the whole app to the home server (deploy/README.md):
+#   - every push to dev updates the `dev` environment and keeps its data
+#   - a PR to dev with the label `deploy` gets its own `pr-<number>` environment. It is rebuilt with fresh test data on
+#     every push, and removed when the PR closes or loses the label
+# Only branches of this repo qualify: a preview runs the PR's code on the server, and anyone can open a PR from a fork.
+# Does nothing until the repository variable HOME_SERVER_ENABLED is `true`.
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, closed, labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      fresh:
+        description: Empty the dev database first
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  # A PR created with the label sends both `opened` and `labeled`; only `labeled` deploys it, so it happens once.
+  environment:
+    name: Update environment
+    if: >-
+      vars.HOME_SERVER_ENABLED == 'true' && (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev') ||
+        (github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository && (
+            (github.event.label.name == 'deploy' &&
+              (github.event.action == 'unlabeled' || github.event.pull_request.state == 'open')) ||
+            (contains(github.event.pull_request.labels.*.name, 'deploy') &&
+              contains(fromJSON('["synchronize", "reopened", "closed"]'), github.event.action)))))
+    # One deploy at a time per environment. On the job, not the workflow, so a skipped run can't push out a waiting one.
+    concurrency:
+      group: dev-environment-${{ github.event.pull_request.number || 'dev' }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      pull-requests: write # the comment
+    env:
+      NAME: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'dev' }}
+      BRANCH: ${{ github.head_ref || 'dev' }}
+      REMOVE: ${{ contains(fromJSON('["closed", "unlabeled"]'), github.event.action) }}
+      FRESH: ${{ (github.event_name == 'pull_request' || inputs.fresh) && '--fresh' || '' }}
+      DOKPLOY_URL: http://${{ secrets.HOME_SERVER_IP }}:3000
+      DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+      DOKPLOY_ENVIRONMENT_ID: ${{ vars.DOKPLOY_ENVIRONMENT_ID }}
+    steps:
+      - uses: actions/checkout@v6
+
+      # tag:ci can only reach Dokploy's port on the server.
+      - name: Join the Tailscale network
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          ping: ${{ secrets.HOME_SERVER_IP }}
+
+      - name: Deploy
+        if: env.REMOVE == 'false'
+        env:
+          APP_BASE_DOMAIN: ${{ vars.HOME_SERVER_DOMAIN || format('{0}.sslip.io', secrets.HOME_SERVER_IP) }}
+          ANTHROPIC_API_KEY: ${{ secrets.DEV_ANTHROPIC_API_KEY }}
+        run: deploy/environment.sh up "$NAME" "$BRANCH" ${FRESH:+"$FRESH"}
+
+      - name: Remove
+        if: env.REMOVE == 'true'
+        run: deploy/environment.sh down "$NAME"
+
+      # The repo is public, so without a domain the comment names the environment but not the server's IP.
+      - name: Comment on the PR
+        if: github.event_name == 'pull_request' && env.REMOVE == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          DOMAIN: ${{ vars.HOME_SERVER_DOMAIN }}
+        run: |
+          if [ -n "$DOMAIN" ]; then
+            url="http://$PR.$DOMAIN"
+            links="| | |
+          |---|---|
+          | App | $url |
+          | Mailbox (every email it sends) | $url/mail/ |
+          | Supabase API | $url/rest/v1/ |
+          | Functions | $url/functions/api/ |"
+          else
+            links="It is called **mealworkshop-pr-$PR-app** on the home server."
+          fi
+          gh pr comment "$PR" --edit-last --create-if-none --body "### Test environment is ready (${SHA:0:7})
+
+          $links
+
+          Log in as \`test@test.com\` / \`tester\`. Needs Tailscale. Every push resets the data, and the environment is
+          removed when this PR closes or loses the \`deploy\` label."

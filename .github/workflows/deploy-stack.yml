@@ -1,0 +1,70 @@
+name: Self-hosted stack
+
+# Starts deploy/docker-compose.yml from nothing and checks it end to end, when something it is built from changed.
+on:
+  pull_request:
+    paths:
+      - 'deploy/**'
+      - '.dockerignore'
+      - '.github/workflows/deploy-stack.yml'
+      - 'supabase/**'
+      - 'TheMealWorkshop/src/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Start and check the stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE: docker compose -p mealworkshop-ci --env-file deploy/.env -f deploy/docker-compose.yml
+      APP_HOST: mealworkshop-ci.test
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Start
+        run: |
+          docker network create dokploy-network
+          { echo "APP_NAME=mealworkshop-ci"; deploy/environment.sh env dev "http://$APP_HOST"; } > deploy/.env
+          $COMPOSE up -d --build
+
+      - name: Check
+        run: |
+          address=$(docker inspect -f '{{(index .NetworkSettings.Networks "dokploy-network").IPAddress}}' "$($COMPOSE ps -q web)")
+          STUDIO_PASSWORD=$(sed -n 's/^STUDIO_PASSWORD=//p' deploy/.env) \
+            deploy/smoke-test.sh "http://$address" "$(sed -n 's/^FUNCTIONS_KEY=//p' deploy/.env)"
+          docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}'
+
+      # What a second push to dev does: the data stays and the migrations don't run twice.
+      - name: Deploy again and check
+        run: |
+          $COMPOSE up -d --build
+          address=$(docker inspect -f '{{(index .NetworkSettings.Networks "dokploy-network").IPAddress}}' "$($COMPOSE ps -q web)")
+          STUDIO_PASSWORD=$(sed -n 's/^STUDIO_PASSWORD=//p' deploy/.env) \
+            deploy/smoke-test.sh "http://$address" "$(sed -n 's/^FUNCTIONS_KEY=//p' deploy/.env)"
+
+      - name: Start as prod and check
+        env:
+          PROD: true
+          APP_HOST: www.mealworkshop-ci.test
+          PROD_URL: https://www.mealworkshop-ci.test
+          PROD_STUDIO_HOST: studio.prod.mealworkshop-ci.test
+          SMTP_HOST: smtp.mealworkshop-ci.test
+          SMTP_PORT: 465
+          SMTP_USER: test
+          SMTP_PASSWORD: test
+          SMTP_FROM: test@mealworkshop-ci.test
+        run: |
+          $COMPOSE --profile '*' down --volumes
+          { echo "APP_NAME=mealworkshop-ci"; deploy/environment.sh env prod "$PROD_URL"; } > deploy/.env
+          $COMPOSE up -d --build
+          address=$(docker inspect -f '{{(index .NetworkSettings.Networks "dokploy-network").IPAddress}}' "$($COMPOSE ps -q web)")
+          STUDIO_HOST=$PROD_STUDIO_HOST STUDIO_PASSWORD=$(sed -n 's/^STUDIO_PASSWORD=//p' deploy/.env) \
+            deploy/smoke-test.sh "http://$address" "$(sed -n 's/^FUNCTIONS_KEY=//p' deploy/.env)"
+
+      - name: Show the logs
+        if: ${{ failure() }}
+        run: $COMPOSE ps -a; $COMPOSE logs --no-color --tail 80

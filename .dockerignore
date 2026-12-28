@@ -1,0 +1,8 @@
+**/bin
+**/obj
+**/.vs
+**/.env
+**/local.settings.json
+.git
+.claude
+artifacts
