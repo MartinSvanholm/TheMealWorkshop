@@ -31,7 +31,8 @@ Everything an environment runs, except Studio, shares its address:
 | `/functions/api/` | the Azure Functions |
 
 `dev` also has **Supabase Studio**, the database admin page.
-The username is `supabase`; the password is `STUDIO_PASSWORD` in the app's Environment tab in Dokploy. PR environments
+It opens without a password, because `environment.sh up` sets `STUDIO_PASSWORD=off`: it is test data behind Tailscale.
+With any other value Studio asks for it, with the username `supabase`; never use `off` for real data. PR environments
 leave it out to save memory. For one that needs it, set `COMPOSE_PROFILES=studio` in that tab and deploy it there; the
 next push to the PR turns it off again.
 

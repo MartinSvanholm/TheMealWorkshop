@@ -38,9 +38,10 @@ jobs:
             deploy/smoke-test.sh "http://$address" "$(sed -n 's/^FUNCTIONS_KEY=//p' deploy/.env)"
           docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}'
 
-      # What a second push to dev does: the data stays and the migrations don't run twice.
+      # What a second push to dev does: the data stays and the migrations don't run twice. Studio's password is off, as in dev.
       - name: Deploy again and check
         run: |
+          sed -i 's/^STUDIO_PASSWORD=.*/STUDIO_PASSWORD=off/' deploy/.env
           $COMPOSE up -d --build
           address=$(docker inspect -f '{{(index .NetworkSettings.Networks "dokploy-network").IPAddress}}' "$($COMPOSE ps -q web)")
           STUDIO_PASSWORD=$(sed -n 's/^STUDIO_PASSWORD=//p' deploy/.env) \

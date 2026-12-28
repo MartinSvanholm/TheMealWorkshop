@@ -12,4 +12,10 @@ cat > /usr/share/nginx/html/appsettings.Development.json <<EOF
 }
 EOF
 
-printf 'supabase:{PLAIN}%s\n' "$STUDIO_PASSWORD" > /etc/nginx/studio.htpasswd
+# nginx.conf includes this file. The password can only be left out on purpose, with the value `off`.
+if [ "$STUDIO_PASSWORD" = off ]; then
+  echo 'auth_basic off;' > /etc/nginx/studio-auth.conf
+else
+  printf 'supabase:{PLAIN}%s\n' "$STUDIO_PASSWORD" > /etc/nginx/studio.htpasswd
+  printf 'auth_basic "Supabase Studio";\nauth_basic_user_file /etc/nginx/studio.htpasswd;\n' > /etc/nginx/studio-auth.conf
+fi
