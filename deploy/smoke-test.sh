@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks that a running environment works end to end: smoke-test.sh <url> <functions key>
 # Uses the seeded test user. APP_HOST, if set, is sent as the host name. With STUDIO_PASSWORD it checks
-# Studio too; `off` means it must open without one.
+# Studio too; `off` means it must open without one. With PROD=true it only checks what must differ from a test environment.
 set -euo pipefail
 
 url=${1:?} functions_key=${2:?}
@@ -23,9 +23,34 @@ check "functions accept the key" 400 \
 
 check "the app loads" 200 "$(code "$url/")"
 check "a page inside the app loads" 200 "$(code "$url/reset-password")"
-check "the app runs as Development" Development \
+expected=$([ "${PROD:-}" = true ] && echo Production || echo Development)
+check "the app runs as $expected" "$expected" \
   "$(request --head "$url/" | tr -d '\r' | sed -n 's/^blazor-environment: //Ip')"
 check "a missing framework file is a 404" 404 "$(code "$url/_framework/nope.js")"
+
+if [ "${PROD:-}" = true ]; then
+  key=$(request "$url/appsettings.Production.json" | jq -er .Supabase.key)
+  check "the app calls its own address over https" "https://$APP_HOST" \
+    "$(request "$url/appsettings.Production.json" | jq -r .Supabase.url)"
+  check "there is no test user" 400 "$(code "$url/auth/v1/token?grant_type=password" --header "apikey: $key" \
+    --header 'Content-Type: application/json' --data '{"email":"test@test.com","password":"tester"}')"
+  check "new users must confirm their email" false \
+    "$(request "$url/auth/v1/settings" --header "apikey: $key" | jq .mailer_autoconfirm)"
+  check "the database answers, without seeded meals" "[]" "$(request "$url/rest/v1/meals?select=id" --header "apikey: $key")"
+  # Unknown paths show the app itself.
+  for path in /mail/ /studio /functions/admin/host/status; do
+    check "$path isn't public" yes "$(request "$url$path" | grep -q '<title>The Meal Workshop' && echo yes || echo no)"
+  done
+  studio() { curl --silent --max-time 30 --header "Host: $STUDIO_HOST" --output /dev/null --write-out '%{http_code}' "$@"; }
+  check "Studio asks for a password" 401 "$(studio "$url/")"
+  for _ in $(seq 20); do [ "$(studio --user "supabase:$STUDIO_PASSWORD" "$url/api/platform/profile")" = 200 ] && break; sleep 3; done
+  check "Studio opens with it" 200 "$(studio --user "supabase:$STUDIO_PASSWORD" "$url/api/platform/profile")"
+  check "maaltidsvaerk.dk leads to www" "https://www.maaltidsvaerk.dk/x?a=1" \
+    "$(curl --silent --max-time 30 --header 'Host: maaltidsvaerk.dk' --output /dev/null --write-out '%{redirect_url}' "$url/x?a=1")"
+  echo "All checks passed"
+  exit
+fi
+
 for name in 146.dev studio.dev; do
   check "$name.måltidsværk.dk leads to maaltidsvaerk.dk" "http://$name.maaltidsvaerk.dk/mail/?a=1" \
     "$(curl --silent --max-time 30 --header "Host: $name.xn--mltidsvrk-52ar.dk" --output /dev/null \

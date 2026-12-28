@@ -4,10 +4,10 @@
 #
 #   environment.sh up <name> <branch> [--fresh]   deploy a branch; --fresh empties the database first
 #   environment.sh down <name>                    remove a pr-* environment and all its data
-#   environment.sh env <host>                     print a new set of variables, Studio included (used by the CI test)
+#   environment.sh env <dev|prod> <url>           print a new set of variables (used by the CI test)
 #
-# up and down need DOKPLOY_URL, DOKPLOY_API_KEY and DOKPLOY_ENVIRONMENT_ID. up also needs APP_BASE_DOMAIN, and takes
-# an optional ANTHROPIC_API_KEY for meal import from pictures.
+# up and down need DOKPLOY_URL, DOKPLOY_API_KEY and DOKPLOY_ENVIRONMENT_ID. up also needs APP_BASE_DOMAIN, or for
+# prod the settings in require_prod_settings, and takes an optional ANTHROPIC_API_KEY for meal import from pictures.
 set -euo pipefail
 
 REPO_URL="https://github.com/MartinSvanholm/TheMealWorkshop.git"
@@ -50,38 +50,71 @@ jwt() {
   printf '%s.%s' "$unsigned" "$(printf '%s' "$unsigned" | openssl dgst -sha256 -hmac "$secret" -binary | base64url)"
 }
 
-# Prints the variables docker-compose.yml needs. Values already in $2 (the current variables) are kept, because the
-# database remembers the password it was created with. $3 is the compose profile to run: studio or nothing.
-# ALIAS_HOST is the same name under måltidsværk.dk, which nginx.conf redirects. On another domain it equals APP_HOST.
+# variables <name> <url> <studio host> <current>: prints the variables docker-compose.yml needs. Secrets already in the
+# current variables are kept, because the database remembers the password it was created with.
 variables() {
-  local host=$1 current=${2:-} profile=${3:-}
+  local name=$1 url=$2 studio_host=$3 current=${4:-} host=${2#*://} jwt_secret
   keep() {
     local value
     value=$(sed -n "s/^$1=//p" <<< "$current" | head -n 1)
     printf '%s' "${value:-$(openssl rand -hex 32)}"
   }
-  local jwt_secret
   jwt_secret=$(keep JWT_SECRET)
   cat <<EOF
+APP_URL=$url
 APP_HOST=$host
-ALIAS_HOST=${host/%maaltidsvaerk.dk/xn--mltidsvrk-52ar.dk}
-STUDIO_HOST=studio.$host
-COMPOSE_PROFILES=$profile
-POSTGRES_PASSWORD=$(keep POSTGRES_PASSWORD)
+STUDIO_HOST=$studio_host
 JWT_SECRET=$jwt_secret
 ANON_KEY=$(jwt anon "$jwt_secret")
 SERVICE_ROLE_KEY=$(jwt service_role "$jwt_secret")
+POSTGRES_PASSWORD=$(keep POSTGRES_PASSWORD)
 FUNCTIONS_KEY=$(keep FUNCTIONS_KEY)
 FUNCTIONS_MASTER_KEY=$(keep FUNCTIONS_MASTER_KEY)
-STUDIO_PASSWORD=${STUDIO_PASSWORD:-$(keep STUDIO_PASSWORD)}
 PG_META_CRYPTO_KEY=$(keep PG_META_CRYPTO_KEY)
 ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
 EOF
+  if [ "$name" = prod ]; then
+    # Real users: no test data or mailbox, confirmed emails, and always a password on Studio. The alias is the address
+    # without www, which nginx.conf redirects.
+    cat <<EOF
+APP_ENVIRONMENT=Production
+COMPOSE_PROFILES=studio
+STUDIO_PASSWORD=$(value=$(keep STUDIO_PASSWORD); [ "$value" != off ] && echo "$value" || openssl rand -hex 32)
+ALIAS_HOST=${host#www.}
+ALIAS_STUDIO_HOST=$studio_host
+MAILER_AUTOCONFIRM=false
+SMTP_HOST=$SMTP_HOST
+SMTP_PORT=$SMTP_PORT
+SMTP_USER=$SMTP_USER
+SMTP_PASSWORD=$SMTP_PASSWORD
+SMTP_FROM=$SMTP_FROM
+EOF
+  else
+    # Test data behind Tailscale, so Studio opens without a password. The alias is the same name under måltidsværk.dk,
+    # which nginx.conf redirects; on another domain it equals the host.
+    local alias=${host/%maaltidsvaerk.dk/xn--mltidsvrk-52ar.dk}
+    cat <<EOF
+APP_ENVIRONMENT=Development
+COMPOSE_PROFILES=$([[ $name == pr-* ]] && echo mail || echo mail,studio)
+STUDIO_PASSWORD=off
+ALIAS_HOST=$alias
+ALIAS_STUDIO_HOST=studio.$alias
+MAILER_AUTOCONFIRM=true
+SMTP_HOST=mailpit
+SMTP_PORT=1025
+SMTP_FROM=dev@themealworkshop.test
+SEED_FLAG=--include-seed
+EOF
+  fi
+}
+
+require_prod_settings() {
+  : "${PROD_URL:?}" "${PROD_STUDIO_HOST:?}" "${SMTP_HOST:?}" "${SMTP_PORT:?}" "${SMTP_USER:?}" "${SMTP_PASSWORD:?}" "${SMTP_FROM:?}"
 }
 
 require_dokploy() {
   : "${DOKPLOY_URL:?}" "${DOKPLOY_API_KEY:?}" "${DOKPLOY_ENVIRONMENT_ID:?}"
-  [[ $1 =~ ^(dev|pr-[0-9]+)$ ]] || die "the name must be dev or pr-<number>, not '$1'"
+  [[ $1 =~ ^(prod|dev|pr-[0-9]+)$ ]] || die "the name must be prod, dev or pr-<number>, not '$1'"
 }
 
 # With the domain dev.example.dk: dev.example.dk itself and 146.dev.example.dk. sslip.io takes the first four numbers in
@@ -100,13 +133,17 @@ find_compose() {
 }
 
 up() {
-  # Test data behind Tailscale, so Studio opens without a password.
-  local STUDIO_PASSWORD=off
-  local name=$1 branch=$2 fresh=false profile='' id current created title before deadline status last=''
+  local name=$1 branch=$2 fresh=false url studio_host id current created title before deadline status last=''
   [ "${3:-}" = --fresh ] && fresh=true
-  [ "$name" = dev ] && profile=studio
   require_dokploy "$name"
-  : "${APP_BASE_DOMAIN:?}"
+  if [ "$name" = prod ]; then
+    [ "$fresh" = false ] || die "prod holds real data; it can't be emptied from here"
+    require_prod_settings
+    url=${PROD_URL%/} studio_host=$PROD_STUDIO_HOST
+  else
+    : "${APP_BASE_DOMAIN:?}"
+    url="http://$(hostname_for "$name")" studio_host="studio.$(hostname_for "$name")"
+  fi
 
   id=$(find_compose "$name")
   if [ -z "$id" ]; then
@@ -117,7 +154,7 @@ up() {
   fi
 
   current=$(api GET compose.one "composeId=$id" | jq -r '.env // ""')
-  api POST compose.update "$(variables "$(hostname_for "$name")" "$current" "$profile" | jq -Rs \
+  api POST compose.update "$(variables "$name" "$url" "$studio_host" "$current" | jq -Rs \
     --arg id "$id" --arg url "$REPO_URL" --arg branch "$branch" \
     '{composeId: $id, sourceType: "git", customGitUrl: $url, customGitBranch: $branch,
       composePath: "deploy/docker-compose.yml", autoDeploy: false, env: .}')" > /dev/null
@@ -139,7 +176,7 @@ up() {
     [ "$status" = "$last" ] || echo "Status: $status"
     last=$status
     case $status in
-      done) echo "Environment $name is ready at http://$(hostname_for "$name")"; return ;;
+      done) echo "Environment $name is ready at $url"; return ;;
       error | cancelled) die "the deploy of $name ended as '$status'; see its log in Dokploy" ;;
     esac
   done
@@ -149,7 +186,7 @@ up() {
 down() {
   local name=$1 id
   require_dokploy "$name"
-  [ "$name" != dev ] || die "dev is permanent; remove it in Dokploy if you mean it"
+  [[ $name == pr-* ]] || die "$name is permanent; remove it in Dokploy if you mean it"
   id=$(find_compose "$name")
   if [ -z "$id" ]; then
     echo "Environment $name doesn't exist"
@@ -162,6 +199,9 @@ down() {
 case "${1:-}" in
   up) [ $# -ge 3 ] || die "usage: environment.sh up <name> <branch> [--fresh]"; up "$2" "$3" "${4:-}" ;;
   down) [ $# -eq 2 ] || die "usage: environment.sh down <name>"; down "$2" ;;
-  env) [ $# -eq 2 ] || die "usage: environment.sh env <host>"; variables "$2" "" studio ;;
+  env)
+    [ $# -eq 3 ] || die "usage: environment.sh env <dev|prod> <url>"
+    [ "$2" != prod ] || require_prod_settings
+    variables "$2" "$3" "${PROD_STUDIO_HOST:-studio.${3#*://}}" ;;
   *) die "usage: environment.sh up|down|env ..." ;;
 esac

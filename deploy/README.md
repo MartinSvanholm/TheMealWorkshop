@@ -1,14 +1,15 @@
 # Self-hosted environments
 
-The whole app (web, Supabase, Functions) on one home server, run by [Dokploy](https://dokploy.com). For testing only:
-production runs on Azure and hosted Supabase. Reachable only inside the Tailscale network.
+The whole app (web, Supabase, Functions) on one home server, run by [Dokploy](https://dokploy.com). The test environments
+are only for the Tailscale network. The live site still runs on Azure and hosted Supabase; `prod` is where it moves to.
 
 | Environment | Created and updated by | Data |
 |---|---|---|
+| `prod` | every push to `main`, once it is set up (see [Production](#production)) | real users' data, never emptied |
 | `dev` | every push to `dev` | kept between deploys |
 | `pr-<number>` | every push to a PR to `dev` that has the label `deploy`; removed when the PR closes or loses the label | fresh test data on every deploy |
 
-`.github/workflows/dev-environments.yml` does this with `deploy/environment.sh`.
+`.github/workflows/dev-environments.yml` and `prod-environment.yml` do this with `deploy/environment.sh`.
 
 Only the label **`deploy`** decides, whatever the branch is called. Add it when you create the PR
 (`gh pr create --label deploy`) or later (`gh pr edit <number> --add-label deploy`). `/ship-project` adds it to every
@@ -20,7 +21,7 @@ project PR. Removing the label removes the environment and its data. PRs from fo
 | PR 146 | `http://146.dev.example.dk` | `http://mealworkshop-pr-146-app.<server Tailscale IP>.sslip.io` |
 | Studio | `http://studio.dev.example.dk` | `http://studio.mealworkshop-dev.<server Tailscale IP>.sslip.io` |
 
-Everything an environment runs, except Studio, shares its address:
+Everything a test environment runs, except Studio, shares its address:
 
 | Path | What |
 |---|---|
@@ -31,9 +32,9 @@ Everything an environment runs, except Studio, shares its address:
 | `/functions/api/` | the Azure Functions |
 
 `dev` also has **Supabase Studio**, the database admin page.
-It opens without a password, because `environment.sh up` sets `STUDIO_PASSWORD=off`: it is test data behind Tailscale.
-With any other value Studio asks for it, with the username `supabase`; never use `off` for real data. PR environments
-leave it out to save memory. For one that needs it, set `COMPOSE_PROFILES=studio` in that tab and deploy it there; the
+It opens without a password, because `environment.sh` sets `STUDIO_PASSWORD=off`: it is test data behind Tailscale. PR
+environments leave it out to save memory. For one that needs it, set `COMPOSE_PROFILES=mail,studio` in the app's Environment tab in
+Dokploy and deploy it there; the
 next push to the PR turns it off again.
 
 Realtime and Edge Functions are left out: the app doesn't use them.
@@ -170,6 +171,27 @@ Everything goes under `dev`, so the rest of the domain stays free for production
 `146.dev.maaltidsvaerk.dk`. The two names are written into `environment.sh` and `nginx.conf`.
 
 The records make the server's Tailscale IP public. Only devices in your Tailscale network can connect to it.
+
+## Production
+
+`prod` is the same stack with these differences: no seeded data or test login, no mailbox or `/studio` path, new users
+confirm their email, and mail goes out through a real mail service. Studio is at its own address, which must **not** be
+published: it always asks for a password (username `supabase`, password `STUDIO_PASSWORD` in Dokploy). Studio skips all
+access rules, so check a change twice, and change the schema only with migrations.
+
+It deploys when all of these are set in GitHub:
+
+| Kind | Name | Value |
+|---|---|---|
+| Variable | `PROD_URL` | `http://prod.example.dk` while testing it over Tailscale, then `https://www.example.dk` |
+| Variable | `PROD_STUDIO_HOST` | `studio.prod.example.dk` |
+| Variable | `DOKPLOY_PROD_ENVIRONMENT_ID` | the id of Dokploy's `production` environment |
+| Variable | `PROD_SMTP_HOST`, `PROD_SMTP_PORT`, `PROD_SMTP_USER`, `PROD_SMTP_FROM` | from the mail service |
+| Secret | `PROD_SMTP_PASSWORD` | from the mail service |
+| Secret | `PROD_ANTHROPIC_API_KEY` | for meal import from pictures |
+
+In DNS, `prod` and `*.prod` point to the server's Tailscale IP, like `dev` in step 7. Visitors come in through a
+Cloudflare Tunnel, which publishes only the public address, to `http://dokploy-traefik:80`.
 
 ## Good to know
 
