@@ -16,9 +16,9 @@ project PR. Removing the label removes the environment and its data. PRs from fo
 
 | | With a domain (step 7 below) | Without |
 |---|---|---|
-| dev | `http://dev.<domain>` | `http://mealworkshop-dev.<server Tailscale IP>.sslip.io` |
-| PR 146 | `http://146.<domain>` | `http://mealworkshop-pr-146-app.<server Tailscale IP>.sslip.io` |
-| Studio | `http://dev-studio.<domain>` | `http://mealworkshop-dev-studio.<server Tailscale IP>.sslip.io` |
+| dev | `http://dev.example.dk` | `http://mealworkshop-dev.<server Tailscale IP>.sslip.io` |
+| PR 146 | `http://146.dev.example.dk` | `http://mealworkshop-pr-146-app.<server Tailscale IP>.sslip.io` |
+| Studio | `http://studio.dev.example.dk` | `http://studio.mealworkshop-dev.<server Tailscale IP>.sslip.io` |
 
 Everything an environment runs, except Studio, shares its address:
 
@@ -150,19 +150,22 @@ If it doesn't:
 
 ### 7. Optional: short addresses on your own domain
 
-1. Where the domain's DNS is managed, add one record:
+Everything goes under `dev`, so the rest of the domain stays free for production. With `example.dk` as the domain:
+
+1. Where the domain's DNS is managed, add two records. `*.dev` covers the PRs and Studio, but not `dev` itself.
 
    | Type | Name | Value |
    |---|---|---|
-   | `A` | `*` | the server's Tailscale IP |
+   | `A` | `dev` | the server's Tailscale IP |
+   | `A` | `*.dev` | the server's Tailscale IP |
 
-   `*` covers every name that has no record of its own, so `www` and the bare domain stay free for production. On
-   Cloudflare, set it to **DNS only** (grey cloud).
-2. Check it: `nslookup dev.<domain>` answers with the Tailscale IP. It can take an hour or more to show up.
-3. In GitHub, on the **Variables** tab, add `HOME_SERVER_DOMAIN` with the domain, without `http://` or a dot in front.
+   On Cloudflare, set both to **DNS only** (grey cloud).
+2. Check them: `nslookup dev.example.dk` and `nslookup 146.dev.example.dk` answer with the Tailscale IP. It can take an
+   hour or more.
+3. In GitHub, on the **Variables** tab, add `HOME_SERVER_DOMAIN` with the value `dev.example.dk`.
 4. Deploy again. The old addresses stop working, and you have to log in again on the new ones.
 
-The record makes the server's Tailscale IP public. Only devices in your Tailscale network can connect to it.
+The records make the server's Tailscale IP public. Only devices in your Tailscale network can connect to it.
 
 ## Good to know
 

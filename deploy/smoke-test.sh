@@ -49,8 +49,8 @@ check "the reset link returns to the app" yes "$(jq -r .HTML <<< "$mail" | grep 
 
 if [ -n "${STUDIO_PASSWORD:-}" ]; then
   host=${APP_HOST:-${url#*//}}
-  studio() { curl --silent --show-error --max-time 30 --header "Host: ${host%%.*}-studio.${host#*.}" "$@"; }
-  check "/studio leads to Studio" "http://${host%%.*}-studio.${host#*.}/" \
+  studio() { curl --silent --show-error --max-time 30 --header "Host: studio.$host" "$@"; }
+  check "/studio leads to Studio" "http://studio.$host/" \
     "$(request --output /dev/null --write-out '%{redirect_url}' "$url/studio")"
   check "Studio asks for a password" 401 "$(studio --output /dev/null --write-out '%{http_code}' "$url/")"
   login=(--user "supabase:$STUDIO_PASSWORD")
