@@ -1,7 +1,7 @@
 name: Prod environment
 
-# Deploys main to the `prod` environment on the home server (deploy/README.md, "Production"), and keeps its data.
-# Does nothing until the repository variable PROD_URL is set. Until the live site has moved, deploy.yml still updates it.
+# Deploys main to `prod` on the home server, the live site (deploy/README.md, "Production"), and keeps its data.
+# Does nothing until the repository variable PROD_URL is set.
 on:
   push:
     branches: [main]

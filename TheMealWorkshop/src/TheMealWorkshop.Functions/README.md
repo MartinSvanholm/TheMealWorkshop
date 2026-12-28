@@ -38,6 +38,10 @@ step of the "import a meal from a URL" flow ([MEA-13](https://linear.app/themeal
 Core Tools doesn't enforce function keys locally, so no `x-functions-key` header is needed here. That's why
 `MealImportFunction:key` is empty in the clients' `appsettings.Development.json`.
 
+> **Where it runs:** production, `dev` and PR environments run this app as a container on the home server. There
+> `deploy/docker-compose.yml` sets every setting, `deploy/environment.sh` creates the keys, and CORS isn't needed because
+> the app and the functions share one address. **The Azure parts below describe the old setup**, kept as a fallback.
+
 ## Auth and CORS ([MEA-16](https://linear.app/themealworkspace/issue/MEA-16))
 
 ### Function key: not a true secret
@@ -131,6 +135,9 @@ same as ScrapeRecipe's (200 resolved, 400 bad body, 502 row unreachable and stil
 
 Locally, put these in `local.settings.json` (gitignored). The key goes in no committed file.
 
+On the home server the key comes from the GitHub secrets `PROD_ANTHROPIC_API_KEY` and `DEV_ANTHROPIC_API_KEY`, and reaches
+the app at the next deploy.
+
 **Setting the key in Azure** without it ending up in your shell history: read it silently into a variable, then pass it
 from there:
 
@@ -192,7 +199,8 @@ create are deleted afterwards.
 - **Every pull request** runs `.github/workflows/CI.yml`. Its single job starts Supabase first, which applies every
   migration and the seed, then builds both apps and runs every test suite against it. `REQUIRE_SUPABASE=true` makes
   the integration tests fail instead of skip if the stack isn't reachable.
-- **Pushes to `main`** run `.github/workflows/deploy.yml`. It applies database migrations first. Then, only if this
+- **Pushes to `main`** run `.github/workflows/prod-environment.yml`, which deploys the whole app to the home server.
+- They also run `.github/workflows/deploy.yml`, for the old Azure setup. It applies database migrations first. Then, only if this
   project changed, it runs `dotnet publish` and deploys to the `MealWizFunctions` Function App (Flex Consumption,
   .NET 10 isolated). The Blazor app is deployed the same way, only when its code changed. A manual run deploys both.
 

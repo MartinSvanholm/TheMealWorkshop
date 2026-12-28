@@ -1,5 +1,6 @@
 name: Deploy
 
+# The OLD setup on Azure and hosted Supabase, kept as a fallback. The live site is deployed by prod-environment.yml.
 # Every push to main (normally a merged dev -> main PR, already checked by CI). Database migrations go first, so new
 # code never meets an old schema. Then each app deploys only if its code changed. A manual run deploys both.
 on:

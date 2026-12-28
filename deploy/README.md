@@ -1,11 +1,11 @@
 # Self-hosted environments
 
-The whole app (web, Supabase, Functions) on one home server, run by [Dokploy](https://dokploy.com). The test environments
-are only for the Tailscale network. The live site still runs on Azure and hosted Supabase; `prod` is where it moves to.
+The whole app (web, Supabase, Functions) on one home server, run by [Dokploy](https://dokploy.com). `prod` is the live
+site, https://www.maaltidsvaerk.dk, since 28 December 2026. The test environments open only in the Tailscale network.
 
 | Environment | Created and updated by | Data |
 |---|---|---|
-| `prod` | every push to `main`, once it is set up (see [Production](#production)) | real users' data, never emptied |
+| `prod` | every push to `main` (see [Production](#production)) | real users' data, never emptied |
 | `dev` | every push to `dev` | kept between deploys |
 | `pr-<number>` | every push to a PR to `dev` that has the label `deploy`; removed when the PR closes or loses the label | fresh test data on every deploy |
 
@@ -34,8 +34,7 @@ Everything a test environment runs, except Studio, shares its address:
 `dev` also has **Supabase Studio**, the database admin page.
 It opens without a password, because `environment.sh` sets `STUDIO_PASSWORD=off`: it is test data behind Tailscale. PR
 environments leave it out to save memory. For one that needs it, set `COMPOSE_PROFILES=mail,studio` in the app's Environment tab in
-Dokploy and deploy it there; the
-next push to the PR turns it off again.
+Dokploy and deploy it there; the next push to the PR turns it off again.
 
 Realtime and Edge Functions are left out: the app doesn't use them.
 
@@ -179,11 +178,11 @@ confirm their email, and mail goes out through a real mail service. Studio is at
 published: it always asks for a password (username `supabase`, password `STUDIO_PASSWORD` in Dokploy). Studio skips all
 access rules, so check a change twice, and change the schema only with migrations.
 
-It deploys when all of these are set in GitHub:
+It needs these in GitHub, and doesn't deploy without `PROD_URL`:
 
 | Kind | Name | Value |
 |---|---|---|
-| Variable | `PROD_URL` | `http://prod.example.dk` while testing it over Tailscale, then `https://www.example.dk` |
+| Variable | `PROD_URL` | `https://www.maaltidsvaerk.dk`. For a new setup, first `http://prod.example.dk`, to test it over Tailscale |
 | Variable | `PROD_STUDIO_HOST` | `studio.prod.example.dk` |
 | Variable | `DOKPLOY_PROD_ENVIRONMENT_ID` | the id of Dokploy's `production` environment |
 | Variable | `PROD_SMTP_HOST`, `PROD_SMTP_PORT`, `PROD_SMTP_USER`, `PROD_SMTP_FROM` | from the mail service |
@@ -191,7 +190,20 @@ It deploys when all of these are set in GitHub:
 | Secret | `PROD_ANTHROPIC_API_KEY` | for meal import from pictures |
 
 In DNS, `prod` and `*.prod` point to the server's Tailscale IP, like `dev` in step 7. Visitors come in through a
-Cloudflare Tunnel, which publishes only the public address, to `http://dokploy-traefik:80`.
+Cloudflare Tunnel, run by the `cloudflare-tunnel` service in Dokploy's `infrastructure` project. It publishes only
+`www.maaltidsvaerk.dk`, to `http://dokploy-traefik:80`. Never publish a `studio`, `prod`, `dev` or `*` address.
+
+- **Release:** merge `dev` to `main`. To deploy the same version again, run the **Prod environment** workflow on `main`.
+- **Undo a bad release:** revert it on `dev` and release again. Migrations aren't undone, so write a new one if needed.
+- **Backups:** Proxmox backs up the whole server VM every night to a disk in the same machine. There is no copy elsewhere yet.
+- **Browser cache:** in Cloudflare, **Browser Cache TTL** should be **Respect Existing Headers**. Otherwise browsers keep
+  old app files for hours after a release.
+
+### The old setup
+
+Azure and hosted Supabase still run as a fallback, and `.github/workflows/deploy.yml` keeps their code and schema up to
+date. Their data is a copy from the move, so going back loses what users saved since. When it is shut down, remove
+`deploy.yml`, its secrets, `MealImportFunction` in `appsettings.Production.json` and the Azure parts of the Functions README.
 
 ## Good to know
 

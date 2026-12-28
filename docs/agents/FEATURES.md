@@ -585,8 +585,8 @@ per host (see [Hosts](#hosts)).
     `reset-password-repeat`), "Set password" (`reset-submit`) sets it, signs the user in and goes to the meal plan.
     An expired or used link, or none, shows `reset-expired` and "Send a new link" (`reset-request-again`).
   - **Web only.** The redirect has to be on Supabase's allow list: locally `additional_redirect_urls` in
-    `supabase/config.toml` (the dev run on `localhost:5053` and the test app host on `127.0.0.1`); in production the
-    dashboard's Redirect URLs. The MAUI app's base URI (`https://0.0.0.0/`) isn't reachable from an email, so a reset
+    `supabase/config.toml` (the dev run on `localhost:5053` and the test app host on `127.0.0.1`); on the home
+    server `GOTRUE_URI_ALLOW_LIST` in `deploy/docker-compose.yml`. The MAUI app's base URI (`https://0.0.0.0/`) isn't reachable from an email, so a reset
     asked for in the MAUI app lands on the Site URL instead.
   - `Features/Authentication/SignUp/SignUpPage.razor` at `/signup`: email, password and repeat password
     (`signup-email`, `signup-password`, `signup-password-repeat`), "Create account" (`signup-submit`) and "Already
@@ -757,7 +757,7 @@ in a `PictureImportError`. Nothing logs picture bytes, the key or the hint.
   - `PictureJobRules.cs`: the pure rules: path check, freshness window, the daily-limit setting.
   - `IMealPictureAnalyzer.cs`: the seam, `MealPictureAnalysisRequest` and `PictureImportError`.
   - `AnthropicMealPictureAnalyzer.cs`, `MealPicturePrompt.cs`, `MealPictureReading.cs`, `MealPictureMapper.cs`: the production analyzer.
-- **Settings:** `Anthropic:ApiKey` (required; `Anthropic__ApiKey` in Azure), `Anthropic:Model` (default `claude-haiku-5-5`),
+- **Settings:** `Anthropic:ApiKey` (required; `Anthropic__ApiKey` as an environment variable), `Anthropic:Model` (default `claude-haiku-5-5`),
   `MealPictureImport:DailyLimit` (default 20; 0 turns analysis off). See `TheMealWorkshop/src/TheMealWorkshop.Functions/README.md`.
 - **Shared code:** `TheMealWorkshop/src/TheMealWorkshop.Functions/Shared/Models/MealImportPictures.cs` (bucket id, limits), duplicated
   on the client (FN-01).
@@ -862,7 +862,7 @@ at most 5,000 per run (never SQL). A failed batch is logged and ends the run; th
 
 ## Hosts
 
-- **TheMealWorkshop.Web (web, deployed to Azure Static Web Apps).**
+- **TheMealWorkshop.Web (web, deployed to the home server by `deploy/Dockerfile`).**
   - `TheMealWorkshop/TheMealWorkshop.Web/Program.cs` calls `AddTheMealWorkshopWeb`.
   - `TheMealWorkshop/TheMealWorkshop.Web/ServiceCollectionExtensions.cs` registers everything: local storage, MudBlazor,
     `RegisterScopedServices()` (which also registers `HttpClient`), the MediatR assembly scan, auth, `TimeProvider`,
@@ -880,8 +880,8 @@ at most 5,000 per run (never SQL). A failed batch is logged and ends the run; th
 
 ## Database
 
-All schema lives in `supabase/migrations/`, applied to production by `.github/workflows/deploy.yml` on push to
-`main`. Local data comes from `supabase/seed.sql`: the system meals, the local-only user `test@test.com`, and sample
+All schema lives in `supabase/migrations/`, applied to production by `.github/workflows/prod-environment.yml` on
+push to `main`. Local data comes from `supabase/seed.sql`: the system meals, the local-only user `test@test.com`, and sample
 meals. RLS is tested in `supabase/tests/database/`; `supabase/tests/database/00_rls_enabled.test.sql` pins the exact
 table and policy list.
 
