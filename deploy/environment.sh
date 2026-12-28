@@ -82,11 +82,11 @@ require_dokploy() {
   [[ $1 =~ ^(dev|pr-[0-9]+)$ ]] || die "the name must be dev or pr-<number>, not '$1'"
 }
 
-# dev.example.dk and 146.example.dk. sslip.io reads the first IP-like part of a name, so a bare number would break it
-# there and the names get a prefix instead: mealworkshop-pr-146.100.1.2.3.sslip.io.
+# dev.example.dk and 146.example.dk. sslip.io takes the first four numbers in a name as the IP, so there a PR number may
+# not be right before the IP: mealworkshop-pr-146-app.100.1.2.3.sslip.io.
 hostname_for() {
   case $APP_BASE_DOMAIN in
-    *.sslip.io) echo "mealworkshop-$1.$APP_BASE_DOMAIN" ;;
+    *.sslip.io) echo "mealworkshop-$1$([ "$1" = dev ] || echo -app).$APP_BASE_DOMAIN" ;;
     *) echo "${1#pr-}.$APP_BASE_DOMAIN" ;;
   esac
 }

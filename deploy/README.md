@@ -17,7 +17,7 @@ project PR. Removing the label removes the environment and its data. PRs from fo
 | | With a domain (step 7 below) | Without |
 |---|---|---|
 | dev | `http://dev.<domain>` | `http://mealworkshop-dev.<server Tailscale IP>.sslip.io` |
-| PR 146 | `http://146.<domain>` | `http://mealworkshop-pr-146.<server Tailscale IP>.sslip.io` |
+| PR 146 | `http://146.<domain>` | `http://mealworkshop-pr-146-app.<server Tailscale IP>.sslip.io` |
 | Studio | `http://dev-studio.<domain>` | `http://mealworkshop-dev-studio.<server Tailscale IP>.sslip.io` |
 
 Everything an environment runs, except Studio, shares its address:

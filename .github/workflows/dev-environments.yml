@@ -83,7 +83,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
-          WHERE: ${{ vars.HOME_SERVER_DOMAIN && format('http://{0}.{1}', github.event.pull_request.number, vars.HOME_SERVER_DOMAIN) || format('**mealworkshop-pr-{0}**', github.event.pull_request.number) }}
+          WHERE: ${{ vars.HOME_SERVER_DOMAIN && format('http://{0}.{1}', github.event.pull_request.number, vars.HOME_SERVER_DOMAIN) || format('**mealworkshop-pr-{0}-app**', github.event.pull_request.number) }}
         run: >-
           gh pr comment "$PR" --edit-last --create-if-none
           --body "Test environment is ready with fresh test data (${SHA:0:7}): $WHERE (needs Tailscale). It is removed when this PR closes."
