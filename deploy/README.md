@@ -28,24 +28,120 @@ Realtime and Edge Functions are left out: the app doesn't use them.
 
 ## Set up once
 
-1. Dokploy: open the environment that should hold these apps. Its id is in the page address, after `environment`.
-2. Dokploy: create an API key in your profile.
-3. Tailscale: create an OAuth client with the **Auth Keys: Write** scope and the tag `tag:ci`.
-4. GitHub, **Settings > Secrets and variables > Actions**:
+You connect three things: GitHub runs the deploy, Tailscale lets GitHub reach the server, and Dokploy does the work on the
+server. Do this **before** merging the first PR with this folder, so that merge makes the first deploy. Names of menus can
+differ a little between versions.
 
-| Kind | Name | Value |
+Keep a private note open while you do it. You collect these values and enter them in GitHub in step 5:
+
+| Value | From | Looks like |
 |---|---|---|
-| Secret | `HOME_SERVER_IP` | the server's Tailscale IP |
-| Secret | `DOKPLOY_API_KEY` | from step 2 |
-| Secret | `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET` | from step 3 |
-| Secret | `DEV_ANTHROPIC_API_KEY` | optional: meal import from pictures |
-| Variable | `DOKPLOY_ENVIRONMENT_ID` | from step 1 |
-| Variable | `HOME_SERVER_ENABLED` | `true`; anything else turns the workflow off |
+| Server's Tailscale IP | step 1 | `100.x.y.z` |
+| Dokploy environment id | step 2 | a mix of letters and numbers |
+| Dokploy API key | step 3 | a long random text |
+| Tailscale client id and secret | step 4 | the secret starts with `tskey-client-` |
+
+The API key and the secret give access to the server. Never put them in a file here, an issue or a chat.
+
+### 1. Find the server's Tailscale IP
+
+On the server (the VM that runs Dokploy), run:
+
+```bash
+tailscale ip -4
+```
+
+Check it: `http://<that IP>:3000` opens Dokploy on your own computer while Tailscale is connected.
+
+### 2. Choose where the apps live in Dokploy
+
+1. Open **Projects** and create a project, for example `TheMealWorkshop`. Use the one you have if it exists.
+2. Open the project, open the environment menu at the top and create an environment called `development`.
+3. Stay on that page with `development` selected and look at the address in the browser. Copy the id of the
+   **environment**: the text after `environmentId=` or `environment/`, up to the next `&`, `/` or `?`. The other id in the
+   address, after `project/`, is the wrong one.
+
+Leave the environment empty. The workflow creates the apps, named `dev` and `pr-<number>`.
+
+### 3. Create a Dokploy API key
+
+1. Open your profile in Dokploy's settings and find **API/CLI Keys**.
+2. Generate a key named `github-actions`. Choose your organization if it asks. Leave rate limiting off, because the
+   workflow asks for the status every ten seconds. If you set an expiry date, deploys stop working on that date.
+3. Copy the key now. Dokploy shows it only once.
+
+### 4. Let GitHub into the Tailscale network
+
+GitHub joins the network for a few minutes per deploy, as a device tagged `tag:ci`.
+
+1. In the [Tailscale access controls](https://login.tailscale.com/admin/acls/file), check that the policy has both tags, and
+   a rule that lets `tag:ci` reach only Dokploy:
+
+   ```json
+   "tagOwners": {
+     "tag:server": ["autogroup:admin"],
+     "tag:ci":     ["autogroup:admin"]
+   },
+   "grants": [
+     { "src": ["autogroup:member"], "dst": ["*"], "ip": ["*"] },
+     { "src": ["tag:ci"], "dst": ["tag:server"], "ip": ["tcp:3000"] }
+   ],
+   ```
+
+2. On the **Machines** page, check that the server has the tag `tag:server`. Without it the rule doesn't apply to it.
+3. Under **Settings**, open **OAuth clients** (it can be called **Trust credentials**) and create an OAuth client:
+   - Scope: **Auth Keys**, with **Write**. Nothing else.
+   - Tag: `tag:ci`.
+4. Copy the client id and the client secret. The secret is shown only once.
+
+### 5. Enter the values in GitHub
+
+In the GitHub repo, open **Settings > Secrets and variables > Actions**. The page has two tabs, and each value must be in
+the right one.
+
+On the **Secrets** tab, press **New repository secret** for each of these:
+
+| Name | Value |
+|---|---|
+| `HOME_SERVER_IP` | the IP from step 1, without `http://` or `:3000` |
+| `DOKPLOY_API_KEY` | the key from step 3 |
+| `TS_OAUTH_CLIENT_ID` | the client id from step 4 |
+| `TS_OAUTH_SECRET` | the client secret from step 4 |
+| `DEV_ANTHROPIC_API_KEY` | optional: a Claude API key. Without it, only importing meals from pictures doesn't work |
+
+On the **Variables** tab, press **New repository variable** for each of these:
+
+| Name | Value |
+|---|---|
+| `DOKPLOY_ENVIRONMENT_ID` | the id from step 2 |
+| `HOME_SERVER_ENABLED` | `true`. Add this one last: it turns the deploys on |
+
+### 6. Check that it works
+
+1. Merge a PR to `dev`, or push to it.
+2. In GitHub, open **Actions > Dev environments**. The run should turn green. The first one is slow, because the server
+   downloads and builds everything.
+3. In Dokploy, `dev` appears in the `development` environment. Its **Deployments** tab has the full log.
+4. With Tailscale connected, open `http://mealworkshop-dev.<server Tailscale IP>.sslip.io` and log in as `test@test.com` /
+   `tester`.
+
+If it doesn't:
+
+| What you see | Likely cause |
+|---|---|
+| The run is skipped | `HOME_SERVER_ENABLED` isn't `true`, or it is on the Secrets tab. For a PR: its branch isn't called `project/...` |
+| The Tailscale step fails | the client id or secret is wrong, the OAuth client lacks `tag:ci`, or the server lacks `tag:server` |
+| `Dokploy answered 401` | the API key is wrong or has expired |
+| `Dokploy answered 404 to environment.one` | `DOKPLOY_ENVIRONMENT_ID` is wrong; often it's the project's id |
+| `Dokploy answered 000` | GitHub can't reach the server: check `HOME_SERVER_IP` and the `tag:ci` rule |
+| `ended as 'error'` | the build or a migration failed; read the log in Dokploy |
+| The deploy is green but the address doesn't open | Tailscale is off on your device, or your router blocks `sslip.io`: set another DNS server in Tailscale's DNS settings |
 
 ## Good to know
 
 - Passwords and keys are generated per environment and stored only in Dokploy.
 - Deploys fail when a migration fails. If a migration that `dev` already ran was edited or removed, run the workflow by
-  hand on `dev` with **Empty the dev database first**.
+  hand on `dev` with **Empty the dev database first**. GitHub shows the **Run workflow** button only
+  once the workflow file has reached `main`.
 - `.github/workflows/deploy-stack.yml` starts the stack in CI and runs `deploy/smoke-test.sh` when it changes.
 - To deploy by hand: `deploy/environment.sh up pr-123 project/my-branch --fresh`, and `down pr-123` to remove it.

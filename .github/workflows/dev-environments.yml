@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   environment:
-    name: ${{ github.event_name != 'pull_request' && 'Deploy dev' || github.event.action == 'closed' && 'Remove PR environment' || 'Deploy PR environment' }}
+    name: Update environment
     if: >-
       vars.HOME_SERVER_ENABLED == 'true' && (
         github.event_name == 'push' ||
