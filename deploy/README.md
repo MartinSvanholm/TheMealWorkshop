@@ -165,6 +165,9 @@ Everything goes under `dev`, so the rest of the domain stays free for production
 3. In GitHub, on the **Variables** tab, add `HOME_SERVER_DOMAIN` with the value `dev.example.dk`.
 4. Deploy again. The old addresses stop working, and you have to log in again on the new ones.
 
+`måltidsværk.dk` works too: with the same two records on that domain, `146.dev.måltidsværk.dk` redirects to
+`146.dev.maaltidsvaerk.dk`. The two names are written into `environment.sh` and `nginx.conf`.
+
 The records make the server's Tailscale IP public. Only devices in your Tailscale network can connect to it.
 
 ## Good to know

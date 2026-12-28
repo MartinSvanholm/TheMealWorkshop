@@ -52,6 +52,7 @@ jwt() {
 
 # Prints the variables docker-compose.yml needs. Values already in $2 (the current variables) are kept, because the
 # database remembers the password it was created with. $3 is the compose profile to run: studio or nothing.
+# ALIAS_HOST is the same name under måltidsværk.dk, which nginx.conf redirects. On another domain it equals APP_HOST.
 variables() {
   local host=$1 current=${2:-} profile=${3:-}
   keep() {
@@ -63,6 +64,7 @@ variables() {
   jwt_secret=$(keep JWT_SECRET)
   cat <<EOF
 APP_HOST=$host
+ALIAS_HOST=${host/%maaltidsvaerk.dk/xn--mltidsvrk-52ar.dk}
 STUDIO_HOST=studio.$host
 COMPOSE_PROFILES=$profile
 POSTGRES_PASSWORD=$(keep POSTGRES_PASSWORD)
@@ -82,8 +84,8 @@ require_dokploy() {
   [[ $1 =~ ^(dev|pr-[0-9]+)$ ]] || die "the name must be dev or pr-<number>, not '$1'"
 }
 
-# With the domain dev.example.dk: dev.example.dk itself and 146.dev.example.dk. sslip.io takes the first four numbers in a name as the IP, so there a PR number may
-# not be right before the IP: mealworkshop-pr-146-app.100.1.2.3.sslip.io.
+# With the domain dev.example.dk: dev.example.dk itself and 146.dev.example.dk. sslip.io takes the first four numbers in
+# a name as the IP, so there a PR number may not be right before the IP: mealworkshop-pr-146-app.100.1.2.3.sslip.io.
 hostname_for() {
   case $APP_BASE_DOMAIN in
     *.sslip.io) echo "mealworkshop-$1$([ "$1" = dev ] || echo -app).$APP_BASE_DOMAIN" ;;
