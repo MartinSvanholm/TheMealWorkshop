@@ -70,7 +70,7 @@ Rules for every session:
   picks one at startup (ARCHITECTURE.md, UI-03 and "Localization").
 - **Auth:** Supabase Auth with a custom `AuthenticationStateProvider`.
 - **Server:** one Azure Functions app (`ScrapeRecipe`, `AnalyzeMealPicture` and the daily `CleanUpMealPictures` for meal import, `DeleteAccount`; isolated worker, net10.0).
-- **Hosting:** Azure Static Web Apps and Azure Functions, deployed by GitHub Actions.
+- **Hosting:** Azure Static Web Apps and Azure Functions, deployed by GitHub Actions. Dev environments run on a home server.
 
 ## Projects
 | Path | Role |
@@ -96,7 +96,7 @@ dotnet build TheMealWorkshop/TheMealWorkshop.Web/TheMealWorkshop.Web.csproj
 dotnet run --project TheMealWorkshop/TheMealWorkshop.Web/TheMealWorkshop.Web.csproj --launch-profile http
 ```
 In the Claude desktop app, `.claude/launch.json` has this as the `web` preview. Log in as the seeded
-`test@test.com` / `tester`. That user exists **only in the local stack** (`supabase/seed.sql`); never try it against
+`test@test.com` / `tester`. That user exists **only in the local stack and the home server's dev environments** (`supabase/seed.sql`); never try it against
 Staging or Production.
 
 ## Verifying changes
@@ -139,8 +139,12 @@ for which change; the verify skill explains how to read failures.
   one ship PR. Bug PRs target **`dev`**. A push to `main` deploys to production.
 - `.github/workflows/deploy.yml` runs on every push to `main`. It runs `supabase db push` against production, then
   deploys the web app to Static Web Apps and the Function app, each only if its code changed.
+- `deploy/` runs the whole app, Supabase included, on a home server for testing. `.github/workflows/dev-environments.yml`
+  updates its `dev` environment on every push to `dev`, and gives each open `project/*` PR to `dev` a temporary one with
+  fresh test data. See `deploy/README.md`. It must never use production settings (`appsettings.Staging.json` points at
+  production too). A new service, setting or auth option in `supabase/config.toml` also goes in `deploy/docker-compose.yml`.
 - Never run `supabase db push` by hand, and never edit a migration that has reached `main` (DB-02). There is no
-  staging deploy.
+  hosted staging.
 
 ## Database
 - Migrations: `supabase/migrations/<YYYYMMDDHHMMSS>_<description>.sql`. Apply them locally with `supabase db reset`,

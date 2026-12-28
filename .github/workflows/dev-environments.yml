@@ -1,0 +1,84 @@
+name: Dev environments
+
+# Deploys the whole app to the home server (deploy/README.md):
+#   - every push to dev updates the `dev` environment and keeps its data
+#   - a project PR to dev gets its own `pr-<number>` environment, rebuilt with fresh test data on every push and
+#     removed when the PR closes
+# Only branches of this repo named project/* qualify: a preview runs the PR's code on the server, and anyone can open
+# a PR from a fork. Does nothing until the repository variable HOME_SERVER_ENABLED is `true`.
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+    inputs:
+      fresh:
+        description: Empty the dev database first
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One deploy at a time per environment.
+concurrency:
+  group: dev-environment-${{ github.event.pull_request.number || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  environment:
+    name: Update environment
+    if: >-
+      vars.HOME_SERVER_ENABLED == 'true' && (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev') ||
+        (github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          startsWith(github.head_ref, 'project/')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      pull-requests: write # the comment
+    env:
+      NAME: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'dev' }}
+      BRANCH: ${{ github.head_ref || 'dev' }}
+      FRESH: ${{ (github.event_name == 'pull_request' || inputs.fresh) && '--fresh' || '' }}
+      DOKPLOY_URL: http://${{ secrets.HOME_SERVER_IP }}:3000
+      DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+      DOKPLOY_ENVIRONMENT_ID: ${{ vars.DOKPLOY_ENVIRONMENT_ID }}
+    steps:
+      - uses: actions/checkout@v6
+
+      # tag:ci can only reach Dokploy's port on the server.
+      - name: Join the Tailscale network
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          ping: ${{ secrets.HOME_SERVER_IP }}
+
+      - name: Deploy
+        if: github.event.action != 'closed'
+        env:
+          APP_BASE_DOMAIN: ${{ secrets.HOME_SERVER_IP }}.sslip.io
+          ANTHROPIC_API_KEY: ${{ secrets.DEV_ANTHROPIC_API_KEY }}
+        run: deploy/environment.sh up "$NAME" "$BRANCH" ${FRESH:+"$FRESH"}
+
+      - name: Remove
+        if: github.event.action == 'closed'
+        run: deploy/environment.sh down "$NAME"
+
+      # The repo is public, so the comment names the environment but not the server's address.
+      - name: Comment on the PR
+        if: github.event_name == 'pull_request' && github.event.action != 'closed'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          gh pr comment "$PR" --edit-last --create-if-none
+          --body "Test environment **mealworkshop-$NAME** is ready with fresh test data (${SHA:0:7}). It is removed when this PR closes."

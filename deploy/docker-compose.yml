@@ -1,0 +1,246 @@
+# The whole app on one server: web app, Supabase and Functions. Dokploy runs one copy for `dev` and one for each
+# project PR. deploy/environment.sh writes the variables; see deploy/README.md.
+
+services:
+  web:
+    build: { context: .., dockerfile: deploy/Dockerfile, target: web }
+    restart: unless-stopped
+    environment:
+      APP_URL: http://${APP_HOST:?}
+      ANON_KEY: ${ANON_KEY:?}
+      FUNCTIONS_KEY: ${FUNCTIONS_KEY:?}
+      STUDIO_PASSWORD: ${STUDIO_PASSWORD:?}
+    networks: [default, dokploy-network]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.${APP_NAME:?}.rule=Host(`${APP_HOST}`) || Host(`${STUDIO_HOST:?}`)
+      - traefik.http.routers.${APP_NAME}.entrypoints=web
+      - traefik.http.services.${APP_NAME}.loadbalancer.server.port=80
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/index.html"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  db:
+    build: { context: .., dockerfile: deploy/Dockerfile, target: db }
+    restart: unless-stopped
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      POSTGRES_DB: postgres
+      PGDATABASE: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - db-config:/etc/postgresql-custom
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # The settings below mirror supabase/config.toml.
+  auth:
+    image: supabase/gotrue:v2.200.0
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+      web: { condition: service_healthy }
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: http://${APP_HOST}/auth/v1
+      GOTRUE_SITE_URL: http://${APP_HOST}
+      GOTRUE_URI_ALLOW_LIST: http://${APP_HOST}/reset-password,http://${APP_HOST}/email-change
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      GOTRUE_JWT_SECRET: ${JWT_SECRET:?}
+      GOTRUE_JWT_ISSUER: http://${APP_HOST}/auth/v1
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_MAILER_SECURE_EMAIL_CHANGE_ENABLED: "true"
+      GOTRUE_MAILER_OTP_LENGTH: 6
+      GOTRUE_MAILER_OTP_EXP: 3600
+      GOTRUE_PASSWORD_MIN_LENGTH: 6
+      GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED: "true"
+      GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL: 10
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: 100
+      GOTRUE_SMTP_HOST: mailpit
+      GOTRUE_SMTP_PORT: 1025
+      GOTRUE_SMTP_ADMIN_EMAIL: dev@themealworkshop.test
+      GOTRUE_SMTP_SENDER_NAME: The Meal Workshop (dev)
+      GOTRUE_SMTP_MAX_FREQUENCY: 1s
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/v1/verify
+      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://web/email-templates/confirmation.html
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: http://web/email-templates/recovery.html
+      GOTRUE_MAILER_SUBJECTS_CONFIRMATION: '{{ if eq (print .Data.lang) "da" }}Bekræft din e-mail til Måltidsværk{{ else }}Confirm your email for The Meal Workshop{{ end }}'
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: '{{ if eq (print .Data.lang) "da" }}Nulstil din adgangskode til Måltidsværk{{ else }}Reset your password for The Meal Workshop{{ end }}'
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9999/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  storage:
+    image: supabase/storage-api:v1.112.8
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      ANON_KEY: ${ANON_KEY}
+      SERVICE_KEY: ${SERVICE_ROLE_KEY:?}
+      AUTH_JWT_SECRET: ${JWT_SECRET}
+      DATABASE_URL: postgres://supabase_storage_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      STORAGE_PUBLIC_URL: http://${APP_HOST}
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      FILE_SIZE_LIMIT: 52428800
+      GLOBAL_S3_BUCKET: stub
+      TENANT_ID: stub
+      REGION: stub
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+    volumes:
+      - storage-data:/var/lib/storage
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://storage:5000/status"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Runs once per deploy and stops. After auth and storage, whose own tables the migrations and the seed use.
+  migrate:
+    build: { context: .., dockerfile: deploy/Dockerfile, target: migrate }
+    restart: "no"
+    depends_on:
+      auth: { condition: service_healthy }
+      storage: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/postgres?sslmode=disable
+
+  # Waits for the migrations, so a broken one fails the deploy.
+  rest:
+    image: postgrest/postgrest:v14.18
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public,graphql_public
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+      PGRST_DB_MAX_ROWS: 1000
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+
+  functions:
+    build: { context: .., dockerfile: deploy/Dockerfile, target: functions }
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      azurite: { condition: service_started }
+    environment:
+      FUNCTIONS_WORKER_RUNTIME: dotnet-isolated
+      # Azurite's documented account name and key, the same for everyone. Only this environment can reach it.
+      AzureWebJobsStorage: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;QueueEndpoint=http://azurite:10001/devstoreaccount1;TableEndpoint=http://azurite:10002/devstoreaccount1
+      AzureWebJobsSecretStorageType: files
+      Supabase__Url: http://web
+      Supabase__ServiceRoleKey: ${SERVICE_ROLE_KEY}
+      Anthropic__ApiKey: ${ANTHROPIC_API_KEY:-}
+    configs:
+      - source: functions-keys
+        target: /azure-functions-host/Secrets/host.json
+
+  # The storage the Functions host needs for its timer.
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.38.0
+    restart: unless-stopped
+    command: azurite --silent --skipApiVersionCheck --location /data --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0
+
+  # The database admin page, at STUDIO_HOST through the web container. Only environments with COMPOSE_PROFILES=studio
+  # run it (dev does, PR environments don't, to save memory). Versions match Supabase's own self-hosting setup.
+  studio:
+    image: supabase/studio:2026.12.21-sha-0ceff90
+    profiles: [studio]
+    restart: unless-stopped
+    init: true
+    depends_on:
+      meta: { condition: service_healthy }
+    environment:
+      HOSTNAME: 0.0.0.0
+      STUDIO_PG_META_URL: http://meta:8080
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_USER_READ_WRITE: postgres
+      PG_META_CRYPTO_KEY: ${PG_META_CRYPTO_KEY:?}
+      PGRST_DB_SCHEMAS: public,graphql_public
+      PGRST_DB_MAX_ROWS: 1000
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+      DEFAULT_ORGANIZATION_NAME: The Meal Workshop
+      DEFAULT_PROJECT_NAME: ${APP_NAME}
+      SUPABASE_URL: http://web
+      SUPABASE_PUBLIC_URL: http://${APP_HOST}
+      SUPABASE_ANON_KEY: ${ANON_KEY}
+      SUPABASE_SERVICE_KEY: ${SERVICE_ROLE_KEY}
+      AUTH_JWT_SECRET: ${JWT_SECRET}
+      ENABLED_FEATURES_LOGS_ALL: "false"
+      SNIPPETS_MANAGEMENT_FOLDER: /app/snippets
+    volumes:
+      - studio-snippets:/app/snippets
+
+  meta:
+    image: supabase/postgres-meta:v1.1.1
+    profiles: [studio]
+    restart: unless-stopped
+    init: true
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    environment:
+      PG_META_PORT: 8080
+      PG_META_DB_HOST: db
+      PG_META_DB_PORT: 5432
+      PG_META_DB_NAME: postgres
+      PG_META_DB_USER: postgres
+      PG_META_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      CRYPTO_KEY: ${PG_META_CRYPTO_KEY}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8080/health').then((r) => {if (r.status !== 200) throw new Error(r.status)})"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    restart: unless-stopped
+    environment:
+      MP_WEBROOT: /mail/
+      MP_MAX_MESSAGES: 500
+
+configs:
+  functions-keys:
+    content: |
+      {
+        "masterKey": { "name": "master", "value": "${FUNCTIONS_MASTER_KEY:?}", "encrypted": false },
+        "functionKeys": [{ "name": "default", "value": "${FUNCTIONS_KEY}", "encrypted": false }],
+        "systemKeys": []
+      }
+
+volumes:
+  db-data:
+  db-config:
+  storage-data:
+  studio-snippets:
+
+networks:
+  dokploy-network:
+    external: true
